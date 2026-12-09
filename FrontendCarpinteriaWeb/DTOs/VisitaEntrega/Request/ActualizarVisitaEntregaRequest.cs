@@ -16,5 +16,8 @@ namespace FrontendCarpinteriaWeb.DTOs.VisitaEntrega.Request
         public DateOnly Fecha { get; set; }
         public TimeOnly HoraInicio { get; set; }
         public TimeOnly HoraFin { get; set; }
+
+        public bool? Concretada { get; set; }
+        public string? MotivoNoConcretada { get; set; }
     }
 }

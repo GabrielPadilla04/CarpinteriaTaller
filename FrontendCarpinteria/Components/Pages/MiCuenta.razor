@@ -1,0 +1,641 @@
+﻿@page "/mi-cuenta"
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using System.Security.Claims
+@using System.Text
+@using System.Text.Json
+@using FrontendCarpinteria.DTOs.Auth
+@using FrontendCarpinteria.DTOs.Usuario.Input
+@using FrontendCarpinteria.DTOs.Usuario.Output
+@using FrontendCarpinteria.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+
+<div class="cuenta-container">
+    <!-- Encabezado Oscuro -->
+    <div class="header-section">
+        <div class="d-flex align-center justify-space-between mb-1">
+            <div class="d-flex align-center">
+                <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                               OnClick="VolverAlDashboard"
+                               Class="pa-0 mr-3 text-white" />
+                <MudText Typo="Typo.h5" Class="fw-bold text-white">Mi Cuenta</MudText>
+            </div>
+        </div>
+        <MudText Typo="Typo.caption" Class="text-muted-header d-block">
+            Gestión de perfil
+        </MudText>
+    </div>
+
+    <div class="px-4 mt-4 d-flex flex-column gap-4">
+        @if (_cargando)
+        {
+            <MudPaper Elevation="0" Class="pa-5 rounded-xl card-seccion d-flex justify-center">
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Dark" />
+            </MudPaper>
+        }
+        else
+        {
+            <!-- Resumen de cuenta logueada -->
+            <MudPaper Elevation="0" Class="pa-4 rounded-xl card-seccion">
+                <div class="d-flex justify-space-between align-center gap-2">
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark">
+                            @_modelo.Nombre @_modelo.Apellido
+                        </MudText>
+                        <MudText Typo="Typo.caption" Class="text-muted-custom d-block">
+                            @(!string.IsNullOrWhiteSpace(_emailOriginal) ? _emailOriginal : _modelo.Email)
+                        </MudText>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(_rolActualTexto))
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Dark" Variant="Variant.Outlined">
+                            @_rolActualTexto
+                        </MudChip>
+                    }
+                </div>
+            </MudPaper>
+
+            <!-- Datos personales, correo y contraseña de la cuenta actual -->
+            <MudPaper Elevation="0" Class="pa-4 rounded-xl card-seccion">
+                <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-1">Datos de tu cuenta</MudText>
+                <MudText Typo="Typo.caption" Class="text-muted-custom d-block mb-3">
+                    Datos de usuario
+                </MudText>
+
+                <MudForm @ref="_form" @bind-IsValid="_isValido">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small text-dark">Nombre</label>
+                        <input type="text" class="form-control" @bind="_modelo.Nombre" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small text-dark">Apellido</label>
+                        <input type="text" class="form-control" @bind="_modelo.Apellido" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small text-dark">Correo electrónico</label>
+                        <div class="input-group">
+                            <input type="email"
+                                   class="form-control"
+                                   @bind-Value="_modelo.Email"
+                                   @bind-Value:event="oninput"
+                                   @bind-Value:after="OnEmailCambiado" />
+                            @if (RequiereVerificacionEmail && !_emailVerificado)
+                            {
+                                <button type="button"
+                                        class="btn btn-outline-dark"
+                                        disabled="@(_enviandoCodigo || _guardando)"
+                                        @onclick="EnviarCodigoVerificacion">
+                                    @(_enviandoCodigo ? "Enviando..." : (_codigoEnviado ? "Reenviar" : "Enviar código"))
+                                </button>
+                            }
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(_errorEmail))
+                        {
+                            <div class="text-danger small mt-1">@_errorEmail</div>
+                        }
+                        else if (RequiereVerificacionEmail && _emailVerificado)
+                        {
+                            <div class="text-success small mt-1">Correo verificado.</div>
+                        }
+                        else if (RequiereVerificacionEmail && _codigoEnviado)
+                        {
+                            <div class="text-muted small mt-1">Ingresá el código de 6 dígitos enviado al correo.</div>
+                        }
+                    </div>
+
+                    @if (RequiereVerificacionEmail && _codigoEnviado && !_emailVerificado)
+                    {
+                        <div class="mb-3 p-3 rounded-3 border bg-light">
+                            <label class="form-label fw-semibold small text-dark">Código de confirmación</label>
+                            <div class="d-flex gap-2">
+                                <input type="text"
+                                       maxlength="6"
+                                       class="form-control"
+                                       placeholder="Ej: 482910"
+                                       @bind="_codigoIngresado" />
+                                <button type="button"
+                                        class="btn btn-dark text-nowrap"
+                                        disabled="@(_validandoCodigo || _guardando)"
+                                        @onclick="ConfirmarCodigoVerificacion">
+                                    @(_validandoCodigo ? "Validando..." : "Confirmar")
+                                </button>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold small text-dark">Nueva contraseña (opcional)</label>
+                        <input type="password"
+                               class="form-control"
+                               autocomplete="new-password"
+                               placeholder="Nueva contraseña"
+                               @bind="_modelo.Password" />
+                    </div>
+
+                    <MudButton ButtonType="ButtonType.Button"
+                               Color="Color.Dark"
+                               Variant="Variant.Filled"
+                               FullWidth="true"
+                               Class="btn-accion py-2"
+                               Disabled="@(_guardando || (RequiereVerificacionEmail && !_emailVerificado))"
+                               OnClick="Guardar">
+                        @if (_guardando)
+                        {
+                            <MudProgressCircular Class="ms-n1" Size="Size.Small" Indeterminate="true" />
+                            <span class="ms-2">Guardando...</span>
+                        }
+                        else
+                        {
+                            <span>Guardar Cambios</span>
+                        }
+                    </MudButton>
+                </MudForm>
+            </MudPaper>
+        }
+    </div>
+</div>
+
+<style>
+    .cuenta-container {
+        max-width: 480px;
+        margin: 0 auto;
+        background-color: #f4f6f9;
+        min-height: 100vh;
+        padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+        box-sizing: border-box;
+        font-family: inherit;
+    }
+
+    .header-section {
+        background-color: #181c24;
+        padding: calc(32px + env(safe-area-inset-top, 0px)) 16px 20px 16px;
+        border-bottom-left-radius: 24px;
+        border-bottom-right-radius: 24px;
+    }
+
+    .text-muted-header {
+        color: #9ca3af;
+        font-size: 13px;
+    }
+
+    .card-seccion {
+        background-color: #ffffff !important;
+        border-radius: 16px !important;
+        border: 1px solid #e5e7eb;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03) !important;
+    }
+
+    .text-dark {
+        color: #111827 !important;
+    }
+
+    .text-muted-custom {
+        color: #6b7280 !important;
+        font-size: 11px;
+    }
+
+    .btn-accion {
+        background-color: #181c24 !important;
+        color: #ffffff !important;
+        border-radius: 12px !important;
+        text-transform: none !important;
+        font-weight: 600 !important;
+    }
+</style>
+
+@code {
+    private MudForm _form = default!;
+    private bool _isValido;
+    private bool _cargando = true;
+    private bool _guardando;
+    private bool _enviandoCodigo;
+    private bool _validandoCodigo;
+    private bool _codigoEnviado;
+    private bool _emailVerificado = true;
+
+    private string _codigoIngresado = string.Empty;
+    private string _errorEmail = string.Empty;
+    private string _emailOriginal = string.Empty;
+    private string _rolActualTexto = string.Empty;
+    private string? _tokenActual;
+    private int _usuarioActualId;
+    private UsuarioDtoInput _modelo = new() { RolesId = 2 };
+
+    private readonly JsonSerializerOptions _jsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private bool RequiereVerificacionEmail =>
+        !string.IsNullOrWhiteSpace(_emailOriginal) &&
+        !string.Equals(_modelo.Email?.Trim(), _emailOriginal.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tokenActual = await AuthService.ObtenerTokenAsync();
+        if (string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
+        _usuarioActualId = ObtenerUsuarioActualId(_tokenActual);
+        await CargarCuentaActual();
+    }
+
+    private void OnEmailCambiado()
+    {
+        _errorEmail = string.Empty;
+        _codigoEnviado = false;
+        _codigoIngresado = string.Empty;
+        _emailVerificado = !RequiereVerificacionEmail;
+    }
+
+    private static bool EsEmailValido(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return false;
+        try
+        {
+            var addr = new System.Net.Mail.MailAddress(email.Trim());
+            return addr.Address == email.Trim() && addr.Host.Contains('.');
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int ObtenerUsuarioActualId(string token)
+    {
+        try
+        {
+            var partes = token.Split('.');
+            if (partes.Length < 2) return 0;
+
+            string payloadBase64 = partes[1].Replace('-', '+').Replace('_', '/');
+            switch (payloadBase64.Length % 4)
+            {
+                case 2: payloadBase64 += "=="; break;
+                case 3: payloadBase64 += "="; break;
+            }
+
+            string jsonPayload = Encoding.UTF8.GetString(Convert.FromBase64String(payloadBase64));
+            using var doc = JsonDocument.Parse(jsonPayload);
+
+            string[] clavesId =
+            {
+                ClaimTypes.NameIdentifier,
+                "nameid",
+                "sub",
+                "id"
+            };
+
+            foreach (var clave in clavesId)
+            {
+                if (doc.RootElement.TryGetProperty(clave, out var prop))
+                {
+                    if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int idNum))
+                        return idNum;
+
+                    if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), out int idStr))
+                        return idStr;
+                }
+            }
+
+            return 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static string ObtenerEmailDesdeToken(string token)
+    {
+        try
+        {
+            var partes = token.Split('.');
+            if (partes.Length < 2) return string.Empty;
+
+            string payloadBase64 = partes[1].Replace('-', '+').Replace('_', '/');
+            switch (payloadBase64.Length % 4)
+            {
+                case 2: payloadBase64 += "=="; break;
+                case 3: payloadBase64 += "="; break;
+            }
+
+            string jsonPayload = Encoding.UTF8.GetString(Convert.FromBase64String(payloadBase64));
+            using var doc = JsonDocument.Parse(jsonPayload);
+
+            string[] clavesEmail = { ClaimTypes.Email, "email", "correo" };
+            foreach (var clave in clavesEmail)
+            {
+                if (doc.RootElement.TryGetProperty(clave, out var prop) && prop.ValueKind == JsonValueKind.String)
+                {
+                    var val = prop.GetString() ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(val)) return val;
+                }
+            }
+
+            return string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static int ResolverRolId(string? nombreRol)
+    {
+        if (string.IsNullOrWhiteSpace(nombreRol)) return 2;
+        return nombreRol.Contains("admin", StringComparison.OrdinalIgnoreCase) ? 1 : 2;
+    }
+
+    private HttpRequestMessage CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (!string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenActual);
+        }
+        return request;
+    }
+
+    private async Task<bool> ManejarNoAutorizadoAsync(HttpStatusCode statusCode)
+    {
+        if (statusCode != HttpStatusCode.Unauthorized)
+            return false;
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+        return true;
+    }
+
+    private async Task CargarCuentaActual()
+    {
+        try
+        {
+            _cargando = true;
+            if (string.IsNullOrWhiteSpace(_tokenActual)) return;
+
+            string emailToken = ObtenerEmailDesdeToken(_tokenActual);
+            if (!string.IsNullOrWhiteSpace(emailToken))
+            {
+                _emailOriginal = emailToken;
+                _modelo.Email = emailToken;
+            }
+
+            // 1. Perfil propio del token (Nombre y Rol)
+            var reqPerfil = CrearRequestConToken(HttpMethod.Get, "api/usuarios/perfil");
+            var resPerfil = await Http.SendAsync(reqPerfil);
+            if (await ManejarNoAutorizadoAsync(resPerfil.StatusCode)) return;
+
+            if (resPerfil.IsSuccessStatusCode)
+            {
+                var rawPerfil = await resPerfil.Content.ReadAsStringAsync();
+                using var docPerfil = JsonDocument.Parse(rawPerfil);
+                var root = docPerfil.RootElement;
+
+                var nombrePerfil = LeerString(root, "nombre", "Nombre");
+                var rolPerfil = LeerString(root, "rol", "Rol", "nombreRoles", "NombreRoles");
+
+                if (!string.IsNullOrWhiteSpace(nombrePerfil)) _modelo.Nombre = nombrePerfil;
+                if (!string.IsNullOrWhiteSpace(rolPerfil))
+                {
+                    _rolActualTexto = rolPerfil;
+                    _modelo.RolesId = ResolverRolId(rolPerfil);
+                }
+            }
+
+            // 2. Completar Apellido, Email y UsuarioId desde GET api/usuarios buscando solo el usuario logueado
+            var reqLista = CrearRequestConToken(HttpMethod.Get, "api/usuarios?page=1&pageSize=200");
+            var resLista = await Http.SendAsync(reqLista);
+            if (await ManejarNoAutorizadoAsync(resLista.StatusCode)) return;
+
+            if (resLista.IsSuccessStatusCode)
+            {
+                var rawLista = await resLista.Content.ReadAsStringAsync();
+                using var docLista = JsonDocument.Parse(rawLista);
+
+                foreach (var el in ExtraerArray(docLista.RootElement))
+                {
+                    var u = JsonSerializer.Deserialize<UsuarioDtoOutput>(el.GetRawText(), _jsonOptions);
+                    if (u is null) continue;
+
+                    bool matchId = _usuarioActualId > 0 && u.UsuarioId == _usuarioActualId;
+                    bool matchEmail = !string.IsNullOrWhiteSpace(_emailOriginal) &&
+                                      string.Equals(u.Email, _emailOriginal, StringComparison.OrdinalIgnoreCase);
+
+                    if (matchId || matchEmail)
+                    {
+                        _usuarioActualId = u.UsuarioId;
+                        _modelo.Nombre = u.Nombre;
+                        _modelo.Apellido = u.Apellido;
+                        _modelo.Email = u.Email;
+                        _emailOriginal = u.Email ?? string.Empty;
+                        _rolActualTexto = u.NombreRoles ?? _rolActualTexto;
+                        _modelo.RolesId = ResolverRolId(u.NombreRoles);
+                        _emailVerificado = true;
+                        break;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al cargar cuenta: {ex.Message}");
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private async Task EnviarCodigoVerificacion()
+    {
+        var emailLimpio = (_modelo.Email ?? string.Empty).Trim();
+        if (!EsEmailValido(emailLimpio))
+        {
+            _errorEmail = "Ingresá un correo electrónico válido.";
+            return;
+        }
+
+        try
+        {
+            _enviandoCodigo = true;
+            _errorEmail = string.Empty;
+
+            var payload = new EnviarCodigoEmailDto
+            {
+                Email = emailLimpio,
+                UsuarioId = _usuarioActualId > 0 ? _usuarioActualId : null
+            };
+
+            var request = CrearRequestConToken(HttpMethod.Post, "api/usuarios/enviar-codigo-email");
+            request.Content = JsonContent.Create(payload);
+            var response = await Http.SendAsync(request);
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+
+            if (response.IsSuccessStatusCode)
+            {
+                _codigoEnviado = true;
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                _errorEmail = string.IsNullOrWhiteSpace(detalle)
+                    ? "No se pudo enviar el código (revisá si el correo ya está registrado)."
+                    : detalle.Trim('"');
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorEmail = $"Error al enviar código: {ex.Message}";
+        }
+        finally
+        {
+            _enviandoCodigo = false;
+        }
+    }
+
+    private async Task ConfirmarCodigoVerificacion()
+    {
+        var emailLimpio = (_modelo.Email ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(_codigoIngresado))
+        {
+            _errorEmail = "Ingresá el código recibido por correo.";
+            return;
+        }
+
+        try
+        {
+            _validandoCodigo = true;
+            _errorEmail = string.Empty;
+
+            var payload = new ConfirmarCodigoEmailDto
+            {
+                Email = emailLimpio,
+                CodigoOtp = _codigoIngresado.Trim()
+            };
+
+            var request = CrearRequestConToken(HttpMethod.Post, "api/usuarios/confirmar-codigo-email");
+            request.Content = JsonContent.Create(payload);
+            var response = await Http.SendAsync(request);
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+
+            if (response.IsSuccessStatusCode)
+            {
+                _emailVerificado = true;
+                _codigoEnviado = false;
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                _errorEmail = string.IsNullOrWhiteSpace(detalle)
+                    ? "El código ingresado no es válido o expiró."
+                    : detalle.Trim('"');
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorEmail = $"Error al validar código: {ex.Message}";
+        }
+        finally
+        {
+            _validandoCodigo = false;
+        }
+    }
+
+    private async Task Guardar()
+    {
+        if (string.IsNullOrWhiteSpace(_modelo.Nombre) ||
+            string.IsNullOrWhiteSpace(_modelo.Apellido) ||
+            string.IsNullOrWhiteSpace(_modelo.Email))
+        {
+            return;
+        }
+
+        if (!EsEmailValido(_modelo.Email))
+        {
+            _errorEmail = "Ingresá un correo electrónico válido.";
+            return;
+        }
+
+        if (RequiereVerificacionEmail && !_emailVerificado)
+        {
+            _errorEmail = "Primero enviá y confirmá el código enviado al nuevo correo.";
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+            _modelo.Nombre = _modelo.Nombre.Trim();
+            _modelo.Apellido = _modelo.Apellido.Trim();
+            _modelo.Email = _modelo.Email.Trim();
+
+            bool cambioEmailPropio = !string.IsNullOrWhiteSpace(_emailOriginal) &&
+                                     !string.Equals(_modelo.Email, _emailOriginal.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            var request = CrearRequestConToken(HttpMethod.Put, "api/usuarios/actualizar");
+            request.Content = JsonContent.Create(_modelo);
+            var response = await Http.SendAsync(request);
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                Console.WriteLine($"Error al actualizar cuenta ({(int)response.StatusCode}): {detalle}");
+                return;
+            }
+
+            if (cambioEmailPropio)
+            {
+                await AuthService.LogoutAsync();
+                Navigation.NavigateTo("/", forceLoad: true);
+                return;
+            }
+
+            _emailOriginal = _modelo.Email;
+            _modelo.Password = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al guardar cuenta: {ex.Message}");
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "usuarios" })
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return string.Empty;
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private void VolverAlDashboard() => Navigation.NavigateTo("/dashboard");
+}

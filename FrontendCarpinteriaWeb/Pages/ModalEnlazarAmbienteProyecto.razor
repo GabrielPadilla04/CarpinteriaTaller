@@ -1,0 +1,282 @@
+﻿@using System.Net.Http.Headers
+@using System.Text.Json
+@using FrontendCarpinteriaWeb.DTOs.Proyecto.Response
+@using FrontendCarpinteriaWeb.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Proyecto *</label>
+            <select class="form-select" @bind="_proyectoId" @bind:after="OnCambioProyecto" disabled="@(_cargando || _guardando)">
+                <option value="0" disabled>Seleccione un proyecto...</option>
+                @foreach (var p in Proyectos)
+                {
+                    <option value="@p.ProyectoId">@EtiquetaProyecto(p)</option>
+                }
+            </select>
+        </div>
+
+        @if (_proyectoId > 0)
+        {
+            <div class="p-3 rounded-3 bg-light border mb-3">
+                <div class="small fw-semibold text-dark mb-2">Ambientes ya enlazados a este proyecto</div>
+                @if (_cargando)
+                {
+                    <div class="small text-muted">Cargando...</div>
+                }
+                else if (_enlazados.Count == 0)
+                {
+                    <div class="small text-muted">Este proyecto todavía no tiene ambientes enlazados.</div>
+                }
+                else
+                {
+                    <div class="d-flex flex-wrap gap-1">
+                        @foreach (var amb in _enlazados)
+                        {
+                            <span class="badge bg-success text-white px-2 py-1">✓ @amb</span>
+                        }
+                    </div>
+                }
+            </div>
+
+            <div class="mb-2">
+                <label class="form-label fw-semibold small text-dark">Ambiente disponible para enlazar *</label>
+                <select class="form-select" @bind="_ambienteSeleccionado" disabled="@(_cargando || _guardando)">
+                    <option value="">Seleccione un ambiente...</option>
+                    @foreach (var opc in OpcionesParaEnlazar)
+                    {
+                        bool yaEnProyecto = _enlazados.Any(e => Normalizar(e) == Normalizar(opc));
+                        <option value="@opc" disabled="@yaEnProyecto">
+                            @(yaEnProyecto ? $"{opc} (ya enlazado)" : opc)
+                        </option>
+                    }
+                </select>
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-2" @onclick="Cerrar" disabled="@_guardando">
+            Cerrar
+        </button>
+        <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="Enlazar" disabled="@(_guardando || _cargando)">
+            @if (_guardando)
+            {
+                <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+            }
+            Enlazar Ambiente
+        </button>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly string[] AmbientesBase =
+    {
+        "Cocina principal",
+        "Quincho",
+        "Lavadero",
+        "Living / Comedor",
+        "Dormitorio principal",
+        "Vestidor",
+        "Baño",
+        "Escritorio / Oficina"
+    };
+
+    [CascadingParameter] MudBlazor.IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public List<ProyectoListadoResponse> Proyectos { get; set; } = new();
+
+    private int _proyectoId = 0;
+    private string _ambienteSeleccionado = string.Empty;
+    private List<string> _enlazados = new();
+    private List<string> _historicos = new();
+    private bool _cargando = false;
+    private bool _guardando = false;
+    private bool _huboCambios = false;
+
+    private IEnumerable<string> OpcionesParaEnlazar =>
+        AmbientesBase
+            .Concat(_historicos)
+            .Concat(_enlazados)
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(Formatear)
+            .GroupBy(Normalizar)
+            .Select(g => g.First())
+            .OrderBy(x => x);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _proyectoId = Proyectos.FirstOrDefault()?.ProyectoId ?? 0;
+        if (_proyectoId > 0)
+            await CargarAmbientes();
+    }
+
+    private static string EtiquetaProyecto(ProyectoListadoResponse p) =>
+        string.IsNullOrWhiteSpace(p.NombreCliente)
+            ? p.NombreProyecto
+            : $"{p.NombreProyecto} ({p.NombreCliente})";
+
+    private static string Formatear(string texto) =>
+        string.Join(" ", (texto ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static string Normalizar(string texto) =>
+        Formatear(texto).ToLowerInvariant();
+
+    private async Task OnCambioProyecto()
+    {
+        _ambienteSeleccionado = string.Empty;
+        _enlazados = new();
+        if (_proyectoId > 0)
+            await CargarAmbientes();
+    }
+
+    private async Task CargarAmbientes()
+    {
+        try
+        {
+            _cargando = true;
+            foreach (var ruta in new[] { "api/ambientes?page=1&pageSize=200", "api/ambientes" })
+            {
+                var req = new HttpRequestMessage(HttpMethod.Get, ruta);
+                var token = await AuthService.ObtenerTokenAsync();
+                if (!string.IsNullOrWhiteSpace(token))
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+                var res = await Http.SendAsync(req);
+                if (!res.IsSuccessStatusCode) continue;
+
+                var json = await res.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+
+                var delProy = new List<string>();
+                var hist = new List<string>();
+
+                foreach (var item in ExtraerArray(doc.RootElement))
+                {
+                    int pId = LeerInt(item, "proyectoId");
+                    string nombre = Formatear(LeerString(item, "nombreAmbiente", "nombre", "descripcion"));
+                    if (string.IsNullOrWhiteSpace(nombre)) continue;
+
+                    if (pId == _proyectoId) delProy.Add(nombre);
+                    else hist.Add(nombre);
+                }
+
+                _enlazados = delProy.Distinct().OrderBy(x => x).ToList();
+                _historicos = hist.Distinct().ToList();
+                return;
+            }
+        }
+        catch
+        {
+            _enlazados = new();
+            _historicos = new();
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private async Task Enlazar()
+    {
+        if (_proyectoId <= 0)
+        {
+            Snackbar.Add("Seleccioná un proyecto.", Severity.Warning);
+            return;
+        }
+
+        var limpio = Formatear(_ambienteSeleccionado);
+        if (string.IsNullOrWhiteSpace(limpio))
+        {
+            Snackbar.Add("Seleccioná un ambiente para enlazar.", Severity.Warning);
+            return;
+        }
+
+        await CargarAmbientes();
+        if (_enlazados.Any(e => Normalizar(e) == Normalizar(limpio)))
+        {
+            Snackbar.Add($"El ambiente \"{limpio}\" ya está enlazado a este proyecto.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+            var payload = new
+            {
+                ProyectoId = _proyectoId,
+                NombreAmbiente = limpio
+            };
+
+            var req = new HttpRequestMessage(HttpMethod.Post, "api/ambientes");
+            var token = await AuthService.ObtenerTokenAsync();
+            if (!string.IsNullOrWhiteSpace(token))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = JsonContent.Create(payload);
+
+            var res = await Http.SendAsync(req);
+            if (res.IsSuccessStatusCode)
+            {
+                _huboCambios = true;
+                _ambienteSeleccionado = string.Empty;
+                Snackbar.Add($"Ambiente \"{limpio}\" enlazado al proyecto.", Severity.Success);
+                await CargarAmbientes();
+            }
+            else if (res.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                Snackbar.Add($"El ambiente \"{limpio}\" ya está en este proyecto.", Severity.Warning);
+                await CargarAmbientes();
+            }
+            else
+            {
+                var detalle = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo enlazar ({(int)res.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al enlazar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private void Cerrar()
+    {
+        if (_huboCambios) MudDialog.Close(DialogResult.Ok(true));
+        else MudDialog.Cancel();
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados" })
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+}

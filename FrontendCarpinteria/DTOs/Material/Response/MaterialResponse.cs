@@ -10,6 +10,7 @@ namespace FrontendCarpinteria.DTOs.Material.Response
         [property: JsonPropertyName("nombreColorDiseno")] string NombreColorDiseno,
         [property: JsonPropertyName("acabado")] string? Acabado,
         [property: JsonPropertyName("espesorDisponible")] string? EspesorDisponible,
-        [property: JsonPropertyName("imagenUrl")] string? ImagenUrl
+        [property: JsonPropertyName("imagenUrl")] string? ImagenUrl,
+        [property: JsonPropertyName("stock")] int Stock
     );
 }

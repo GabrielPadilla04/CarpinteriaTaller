@@ -12,13 +12,13 @@ namespace TP5_Servicios_API_REST.Services
     {
         private readonly AppDbContext _context;
         private readonly BitacoraService _bitacoraService;
-        private readonly NotificacionService _notificacionService; // <-- 1. Inyectamos notificaciones
+        private readonly NotificacionService _notificacionService;
         private readonly IHttpContextAccessor _httpContextAccessor;
 
         public ProyectoMaterialService(
             AppDbContext context,
             BitacoraService bitacoraService,
-            NotificacionService notificacionService, // <-- 2. Lo recibimos en el constructor
+            NotificacionService notificacionService,
             IHttpContextAccessor httpContextAccessor)
         {
             _context = context;
@@ -27,7 +27,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -39,6 +38,15 @@ namespace TP5_Servicios_API_REST.Services
             }
 
             throw new UnauthorizedAccessException("No se pudo obtener el ID del usuario desde el token JWT.");
+        }
+
+        private async Task<string> ObtenerNombreProyectoAsync(int proyectoId)
+        {
+            return await _context.Proyectos
+                .AsNoTracking()
+                .Where(p => p.ProyectoId == proyectoId)
+                .Select(p => p.NombreProyecto)
+                .FirstOrDefaultAsync() ?? $"Proyecto #{proyectoId}";
         }
 
         public async Task<List<ProyectoMaterialResponse>> ObtenerPorProyecto(int proyectoId)
@@ -74,8 +82,16 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                var existeProyecto = await _context.Proyectos.AnyAsync(p => p.ProyectoId == dto.ProyectoId);
-                if (!existeProyecto)
+                if (dto.Cantidad <= 0)
+                {
+                    throw new DatosLlegaronErradosException("La cantidad debe ser mayor a 0.");
+                }
+
+                var proyecto = await _context.Proyectos
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.ProyectoId == dto.ProyectoId);
+
+                if (proyecto == null)
                 {
                     throw new RecursoNoExisteException($"No se encontró el proyecto con ID {dto.ProyectoId}.");
                 }
@@ -95,6 +111,14 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoExistenteException("El material ya está asignado a este proyecto. Use PUT para actualizar la cantidad.");
                 }
 
+                if (material.Stock < dto.Cantidad)
+                {
+                    throw new DatosLlegaronErradosException(
+                        $"Stock insuficiente para '{material.NombreColorDiseno}'. Disponible: {material.Stock}, solicitado: {dto.Cantidad}.");
+                }
+
+                material.Stock -= dto.Cantidad;
+
                 var nuevoPm = new ProyectoMaterial
                 {
                     ProyectoId = dto.ProyectoId,
@@ -105,21 +129,18 @@ namespace TP5_Servicios_API_REST.Services
                 _context.ProyectosMateriales.Add(nuevoPm);
                 await _context.SaveChangesAsync();
 
-                // Obtenemos el ID dinámico del usuario autenticado vía JWT
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
-                // 1. REGISTRAR EN BITÁCORA
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se asignó el material ID {dto.MaterialId} al proyecto {dto.ProyectoId} con cantidad {dto.Cantidad}",
+                    accion: $"Se asignó {dto.Cantidad} de '{material.NombreColorDiseno}' al proyecto '{proyecto.NombreProyecto}' (stock restante: {material.Stock}).",
                     modulo: "ProyectosMateriales"
                 );
 
-                // 2. ENVIAR NOTIFICACIÓN AUTOMÁTICA
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Material Asignado",
-                    mensaje: $"Has asignado el material ID {dto.MaterialId} al proyecto {dto.ProyectoId}."
+                    mensaje: $"Asignaste {dto.Cantidad} de '{material.NombreColorDiseno}' al proyecto '{proyecto.NombreProyecto}'."
                 );
 
                 return new ProyectoMaterialResponse(
@@ -132,6 +153,7 @@ namespace TP5_Servicios_API_REST.Services
             }
             catch (RecursoNoExisteException) { throw; }
             catch (RecursoExistenteException) { throw; }
+            catch (DatosLlegaronErradosException) { throw; }
             catch (Exception ex)
             {
                 Console.WriteLine($"[ERROR EN ASIGNAR MATERIAL]: {ex.InnerException?.Message ?? ex.Message}");
@@ -143,6 +165,11 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
+                if (dto.Cantidad <= 0)
+                {
+                    throw new DatosLlegaronErradosException("La cantidad debe ser mayor a 0.");
+                }
+
                 var asignacion = await _context.ProyectosMateriales
                     .FirstOrDefaultAsync(pm => pm.ProyectoId == proyectoId && pm.MaterialId == materialId);
 
@@ -151,27 +178,46 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException("No se encontró la asignación de este material en el proyecto.");
                 }
 
+                var material = await _context.Materiales.FindAsync(materialId);
+                if (material == null)
+                {
+                    throw new RecursoNoExisteException($"No se encontró el material con ID {materialId}.");
+                }
+
+                int diferencia = dto.Cantidad - asignacion.Cantidad;
+                if (diferencia > 0 && material.Stock < diferencia)
+                {
+                    throw new DatosLlegaronErradosException(
+                        $"Stock insuficiente para '{material.NombreColorDiseno}'. Disponible: {material.Stock}, adicional solicitado: {diferencia}.");
+                }
+
+                int cantidadAnterior = asignacion.Cantidad;
+                material.Stock -= diferencia;
                 asignacion.Cantidad = dto.Cantidad;
-                _context.ProyectosMateriales.Update(asignacion);
+
                 await _context.SaveChangesAsync();
 
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+                string nombreProyecto = await ObtenerNombreProyectoAsync(proyectoId);
 
-                // 1. REGISTRAR EN BITÁCORA
+                string detalleCantidad = cantidadAnterior != dto.Cantidad
+                    ? $"de {cantidadAnterior} a {dto.Cantidad}"
+                    : $"en {dto.Cantidad} (sin cambios)";
+
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó la cantidad del material ID {materialId} en el proyecto {proyectoId} a {dto.Cantidad}",
+                    accion: $"Se actualizó la cantidad de '{material.NombreColorDiseno}' en el proyecto '{nombreProyecto}' {detalleCantidad} (stock actual: {material.Stock}).",
                     modulo: "ProyectosMateriales"
                 );
 
-                // 2. ENVIAR NOTIFICACIÓN AUTOMÁTICA
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Cantidad Actualizada",
-                    mensaje: $"Actualizaste la cantidad del material ID {materialId} en el proyecto {proyectoId} a {dto.Cantidad}."
+                    mensaje: $"Actualizaste la cantidad de '{material.NombreColorDiseno}' en el proyecto '{nombreProyecto}' a {dto.Cantidad}."
                 );
             }
             catch (RecursoNoExisteException) { throw; }
+            catch (DatosLlegaronErradosException) { throw; }
             catch (Exception ex)
             {
                 throw new BaseDeDatosException($"Error al actualizar la cantidad del material: {ex.Message}");
@@ -190,23 +236,35 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException("No se encontró la asignación de este material en el proyecto.");
                 }
 
+                var material = await _context.Materiales.FindAsync(materialId);
+                int cantidadDevuelta = asignacion.Cantidad;
+                string nombreMaterial = material?.NombreColorDiseno ?? $"Material #{materialId}";
+
+                if (material != null)
+                {
+                    material.Stock += cantidadDevuelta;
+                }
+
                 _context.ProyectosMateriales.Remove(asignacion);
                 await _context.SaveChangesAsync();
 
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+                string nombreProyecto = await ObtenerNombreProyectoAsync(proyectoId);
 
-                // 1. REGISTRAR EN BITÁCORA
+                string detalleStock = material != null
+                    ? $" (se devolvieron {cantidadDevuelta} al stock, actual: {material.Stock})"
+                    : $" (cantidad asignada: {cantidadDevuelta})";
+
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se removió el material ID {materialId} del proyecto {proyectoId}",
+                    accion: $"Se removió '{nombreMaterial}' del proyecto '{nombreProyecto}'{detalleStock}.",
                     modulo: "ProyectosMateriales"
                 );
 
-                // 2. ENVIAR NOTIFICACIÓN AUTOMÁTICA
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Material Removido",
-                    mensaje: $"Removiste el material ID {materialId} del proyecto {proyectoId}."
+                    mensaje: $"Removiste '{nombreMaterial}' del proyecto '{nombreProyecto}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }

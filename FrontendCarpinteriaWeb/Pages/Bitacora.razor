@@ -1,0 +1,1830 @@
+﻿@page "/bitacora"
+@using FrontendCarpinteriaWeb.DTOs.Bitacora.Response
+@using FrontendCarpinteriaWeb.Services
+@using System.Globalization
+@using System.Text
+@using System.Text.Json
+@using System.Text.RegularExpressions
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+
+<AdminGuard>
+    <style>
+            .solo-impresion {
+                display: none;
+            }
+
+            @@media print {
+                @@page {
+                    margin: 12mm;
+                }
+
+                body {
+                    background-color: #ffffff !important;
+                    color: #111827 !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    font-size: 9.5pt !important;
+                }
+
+                .no-print,
+                .mud-drawer,
+                .mud-appbar,
+                nav,
+                aside,
+                header {
+                    display: none !important;
+                }
+
+                .mud-main-content,
+                .mud-layout {
+                    padding: 0 !important;
+                    margin: 0 !important;
+                    width: 100% !important;
+                    max-width: 100% !important;
+                }
+
+                .contenedor-bitacora {
+                    background-color: #ffffff !important;
+                    padding: 0 !important;
+                    min-height: auto !important;
+                }
+
+                .solo-impresion {
+                    display: block !important;
+                    margin-bottom: 14px;
+                    padding-bottom: 8px;
+                    border-bottom: 1.5px solid #111827;
+                }
+
+                .papel-impresion {
+                    border: none !important;
+                    border-radius: 0 !important;
+                    box-shadow: none !important;
+                    padding: 0 !important;
+                    background-color: #ffffff !important;
+                }
+
+                .tabla-impresion .mud-table-root {
+                    display: table !important;
+                    width: 100% !important;
+                    border-collapse: collapse !important;
+                    table-layout: auto !important;
+                }
+
+                .tabla-impresion .mud-table-head {
+                    display: table-header-group !important;
+                    border-bottom: 1.5px solid #374151 !important;
+                }
+
+                .tabla-impresion .mud-table-body {
+                    display: table-row-group !important;
+                }
+
+                .tabla-impresion .mud-table-row {
+                    display: table-row !important;
+                    break-inside: avoid !important;
+                    page-break-inside: avoid !important;
+                }
+
+                .tabla-impresion .mud-table-cell {
+                    display: table-cell !important;
+                    padding: 7px 8px !important;
+                    border-bottom: 1px solid #e5e7eb !important;
+                    vertical-align: top !important;
+                    white-space: normal !important;
+                    overflow-wrap: break-word !important;
+                    word-break: normal !important;
+                }
+
+                    .tabla-impresion .mud-table-cell::before {
+                        display: none !important;
+                        content: none !important;
+                    }
+
+                .col-nowrap-print {
+                    white-space: nowrap !important;
+                }
+
+                .badge {
+                    display: inline-block !important;
+                    margin-right: 3px !important;
+                    margin-bottom: 2px !important;
+                    padding: 2px 5px !important;
+                    border: 1px solid #d1d5db !important;
+                    border-radius: 4px !important;
+                    color: #111827 !important;
+                    background-color: #ffffff !important;
+                    font-weight: 600 !important;
+                    font-size: 0.7rem !important;
+                    white-space: nowrap !important;
+                }
+            }
+    </style>
+
+    <div class="p-4 contenedor-bitacora" style="background-color: #f4f6f9; min-height: 100vh;">
+        <!-- Encabezado exclusivo para impresión -->
+        <div class="solo-impresion">
+            <div class="d-flex justify-space-between align-baseline">
+                <h4 class="fw-bold mb-1" style="color: #111827;">Reporte de Bitácora — Sistema de Carpintería</h4>
+                <span class="small text-muted">@DateTime.Now.ToString("dd/MM/yyyy HH:mm")</span>
+            </div>
+            <div class="small text-muted">
+                Eventos: <strong>@TotalFiltrados</strong> · @ResumenConteosImpresion
+                @if (MostrarColumnasCompra && TotalComprasFiltradas > 0)
+                {
+                    <span> · Total compras: <strong>@TotalComprasFiltradas.ToString("C2", _cultura)</strong></span>
+                }
+            </div>
+            <div class="small text-muted mt-1">
+                @(HayFiltrosActivos ? $"Filtros aplicados: {ResumenFiltrosImpresion}" : "Filtros aplicados: Sin filtros (registro completo)")
+            </div>
+        </div>
+
+        <!-- Encabezado en pantalla -->
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-4 no-print">
+            <div>
+                <MudText Typo="Typo.h5" Class="fw-bold" Style="color: #111827;">Bitácora y Reportes</MudText>
+                <MudText Typo="Typo.caption" Style="color: #6b7280;">Actividad del programa, movimientos de proyectos, compras, proveedores y materiales</MudText>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button"
+                        class="btn btn-outline-dark d-flex align-items-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+                        style="white-space: nowrap;"
+                        disabled="@(!FiltradosCache.Any())"
+                        @onclick="ExportarCsv">
+                    <i class="bi bi-filetype-csv"></i>
+                    <span class="fw-semibold small">Exportar CSV</span>
+                </button>
+                <button type="button"
+                        class="btn btn-dark d-flex align-items-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+                        style="background-color: #181c24; white-space: nowrap;"
+                        disabled="@(!FiltradosCache.Any())"
+                        @onclick="ImprimirReporte">
+                    <i class="bi bi-printer"></i>
+                    <span class="fw-semibold small">Imprimir Reporte</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Tarjetas de resumen -->
+        <div class="row g-3 mb-4 no-print">
+            <div class="col-6 col-md-3">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Eventos filtrados</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@TotalFiltrados</div>
+                </MudPaper>
+            </div>
+            <div class="col-6 col-md-3">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Programa / Sistema</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@TotalSistema</div>
+                </MudPaper>
+            </div>
+            <div class="col-6 col-md-3">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Proyectos y Obra</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@TotalProyectos</div>
+                </MudPaper>
+            </div>
+            <div class="col-6 col-md-3">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Materiales / Catálogo</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@TotalMateriales</div>
+                </MudPaper>
+            </div>
+        </div>
+
+        <!-- Filtros -->
+        <MudPaper Elevation="0" Class="pa-4 mb-4 no-print" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            <div class="row g-3 align-end">
+                <div class="col-12 col-md-3">
+                    <label class="form-label small fw-semibold text-muted mb-1">Buscar</label>
+                    <input type="text"
+                           class="form-control"
+                           placeholder="Acción, proyecto, material, proveedor, usuario..."
+                           @bind="_textoBusqueda"
+                           @bind:event="oninput"
+                           @bind:after="ResetearPaginacion" />
+                </div>
+
+                <div class="col-12 col-sm-6 col-md-2">
+                    <label class="form-label small fw-semibold text-muted mb-1">Area</label>
+                    <select class="form-select" @bind="_filtroEnfoque" @bind:after="ResetearPaginacion">
+                        <option value="">Todos</option>
+                        <option value="Sistema">Programa / Sistema</option>
+                        <option value="Proyectos">Proyectos / Obra</option>
+                        <option value="Materiales">Materiales / Catálogo</option>
+                    </select>
+                </div>
+
+                <div class="col-12 col-sm-6 col-md-2">
+                    <label class="form-label small fw-semibold text-muted mb-1">Seccion</label>
+                    <select class="form-select" @bind="_filtroModulo" @bind:after="ResetearPaginacion">
+                        <option value="">Todos</option>
+                        @foreach (var mod in ModulosDisponibles)
+                        {
+                            <option value="@mod">@mod</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-12 col-sm-6 col-md-2">
+                    <label class="form-label small fw-semibold text-muted mb-1">Usuario</label>
+                    <select class="form-select" @bind="_filtroUsuarioId" @bind:after="ResetearPaginacion">
+                        <option value="0">Todos</option>
+                        @foreach (var usr in UsuariosDisponibles)
+                        {
+                            <option value="@usr.Id">@usr.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-6 col-md-1">
+                    <label class="form-label small fw-semibold text-muted mb-1">Desde</label>
+                    <input type="date" class="form-control" @bind="_filtroFechaDesde" @bind:after="ResetearPaginacion" />
+                </div>
+
+                <div class="col-6 col-md-2">
+                    <label class="form-label small fw-semibold text-muted mb-1">Hasta</label>
+                    <input type="date" class="form-control" @bind="_filtroFechaHasta" @bind:after="ResetearPaginacion" />
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap justify-space-between align-center gap-2 mt-3 pt-3 border-top">
+                <div class="d-flex align-center gap-2">
+                    <button type="button"
+                            class="btn btn-outline-dark btn-sm rounded-2"
+                            disabled="@_cargando"
+                            @onclick="RefrescarTodo">
+                        Actualizar
+                    </button>
+
+                    @if (HayFiltrosActivos)
+                    {
+                        <button type="button"
+                                class="btn btn-link btn-sm text-decoration-none text-danger"
+                                @onclick="LimpiarFiltros">
+                            Limpiar filtros
+                        </button>
+                    }
+                </div>
+
+                <div class="small text-muted">
+                    Mostrando <strong class="text-dark">@RegistrosPaginados.Count()</strong> de <strong class="text-dark">@TotalFiltrados</strong> registro(s)
+                </div>
+            </div>
+        </MudPaper>
+
+        <!-- Tabla de eventos -->
+        <MudPaper Elevation="0" Class="pa-2 mb-3 papel-impresion" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            @if (_cargando)
+            {
+                <div class="d-flex justify-center pa-6">
+                    <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+                </div>
+            }
+            else if (TotalFiltrados == 0)
+            {
+                <MudText Typo="Typo.body2" Align="Align.Center" Class="pa-6" Style="color: #6b7280;">
+                    No hay registros de bitácora que coincidan con los filtros actuales.
+                </MudText>
+            }
+            else
+            {
+                <div class="tabla-impresion">
+                    <MudTable T="BitacoraRow" Items="@RegistrosPaginados" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                        <HeaderContent>
+                            <MudTh Class="col-nowrap-print">Fecha y Hora</MudTh>
+                            <MudTh>Enfoque / Módulo</MudTh>
+                            <MudTh>Usuario</MudTh>
+                            <MudTh>Detalle del Evento</MudTh>
+                            @if (MostrarColumnasCompra)
+                            {
+                                <MudTh>Material</MudTh>
+                                <MudTh Class="col-nowrap-print">Cantidad</MudTh>
+                                <MudTh Class="col-nowrap-print">Precio / Total</MudTh>
+                            }
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd DataLabel="Fecha y Hora" Class="col-nowrap-print" Style="white-space: nowrap;">
+                                <div class="fw-semibold text-dark">@context.FechaHora.ToString("dd/MM/yyyy")</div>
+                                <div class="small text-muted">@context.FechaHora.ToString("HH:mm:ss")</div>
+                            </MudTd>
+                            <MudTd DataLabel="Enfoque / Módulo">
+                                <span class="badge bg-dark text-white">@context.EnfoqueEtiqueta</span>
+                                <span class="badge bg-light text-dark border ms-1">@context.ModuloEtiqueta</span>
+                            </MudTd>
+                            <MudTd DataLabel="Usuario">
+                                <span class="fw-semibold text-dark">@context.NombreUsuario</span>
+                            </MudTd>
+                            <MudTd DataLabel="Detalle del Evento">
+                                <div class="text-dark">@ObtenerDetalleFila(context)</div>
+                            </MudTd>
+                            @if (MostrarColumnasCompra)
+                            {
+                                <MudTd DataLabel="Material">
+                                    <span class="text-dark">@(context.TieneDatoCompra ? context.Material : string.Empty)</span>
+                                </MudTd>
+                                <MudTd DataLabel="Cantidad" Class="col-nowrap-print" Style="white-space: nowrap;">
+                                    <span class="text-dark">@(context.TieneDatoCompra && context.Cantidad > 0 ? $"{context.Cantidad} un." : string.Empty)</span>
+                                </MudTd>
+                                <MudTd DataLabel="Precio / Total" Class="col-nowrap-print" Style="white-space: nowrap;">
+                                    @if (context.TieneDatoCompra)
+                                    {
+                                        <div class="fw-semibold text-dark">@context.TotalTexto</div>
+                                        <div class="small text-muted">Unit.: @context.PrecioUnitarioTexto</div>
+                                    }
+                                </MudTd>
+                            }
+                        </RowTemplate>
+                    </MudTable>
+                </div>
+            }
+        </MudPaper>
+
+        <!-- Paginación -->
+        @if (!_cargando && TotalFiltrados > 0)
+        {
+            <MudPaper Elevation="0" Class="p-3 no-print" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                <div class="d-flex flex-wrap justify-space-between align-center gap-2">
+                    <div class="d-flex align-center gap-2 small text-muted">
+                        <span>Por página:</span>
+                        <select class="form-select form-select-sm" style="width: 85px;" @bind="_tamanoPagina" @bind:after="ResetearPaginacion">
+                            <option value="15">15</option>
+                            <option value="30">30</option>
+                            <option value="50">50</option>
+                        </select>
+
+                        @if (QuedanPorMostrar > 0)
+                        {
+                            <button type="button" class="btn btn-outline-dark btn-sm rounded-2" @onclick="MostrarMas">
+                                Mostrar más (+@Math.Min(_tamanoPagina, QuedanPorMostrar))
+                            </button>
+                        }
+
+                        @if (!_mostrarTodos && TotalFiltrados > _tamanoPagina)
+                        {
+                            <button type="button" class="btn btn-light border btn-sm rounded-2 text-dark" @onclick="VerTodos">
+                                Ver todos (@TotalFiltrados)
+                            </button>
+                        }
+                        else if (_mostrarTodos && TotalFiltrados > 15)
+                        {
+                            <button type="button" class="btn btn-light border btn-sm rounded-2 text-dark" @onclick="PaginarNormal">
+                                Paginar
+                            </button>
+                        }
+                    </div>
+
+                    @if (!_mostrarTodos && TotalPaginas > 1)
+                    {
+                        <div class="d-flex align-center gap-2">
+                            <button type="button"
+                                    class="btn btn-outline-dark btn-sm rounded-2"
+                                    disabled="@(_paginaActual <= 1)"
+                                    @onclick="PaginaAnterior">
+                                Anterior
+                            </button>
+                            <span class="small fw-semibold text-dark">Página @_paginaActual de @TotalPaginas</span>
+                            <button type="button"
+                                    class="btn btn-outline-dark btn-sm rounded-2"
+                                    disabled="@(_paginaActual >= TotalPaginas)"
+                                    @onclick="PaginaSiguiente">
+                                Siguiente
+                            </button>
+                        </div>
+                    }
+                </div>
+            </MudPaper>
+        }
+    </div>
+</AdminGuard>
+
+@code {
+    private static readonly CultureInfo _cultura = new("es-AR");
+
+    private record UsuarioItem(int Id, string Nombre);
+    private record VisitaInfo(int VisitaId, int ProyectoId, string TipoEvento, string FechaTexto, string HorarioTexto);
+    private record AmbienteInfo(int AmbienteId, int ProyectoId, string Nombre);
+    private record MedicionInfo(int MedicionId, int ProyectoId, int AmbienteId, string Detalle);
+    private record CompraDetalleInfo(string Material, int Cantidad, decimal PrecioUnitario);
+    private record CompraInfo(string Proveedor, DateTime Fecha, decimal Total, List<CompraDetalleInfo> Detalles);
+
+    private record DatosCompraColumna(
+        bool EsCompra,
+        string DetalleLimpio,
+        string Material,
+        int Cantidad,
+        decimal PrecioUnitario,
+        decimal Total,
+        string PrecioUnitarioTexto,
+        string TotalTexto);
+
+    private record BitacoraRegistroInterno(
+        int LogId,
+        int UsuarioId,
+        string NombreUsuario,
+        string DescripcionAccion,
+        string ModuloAfectado,
+        DateTime FechaHora);
+
+    private record BitacoraRow(
+        int LogId,
+        int UsuarioId,
+        string NombreUsuario,
+        string DescripcionOriginal,
+        string DescripcionLegible,
+        string ModuloAfectado,
+        string ModuloEtiqueta,
+        DateTime FechaHora,
+        string EnfoqueCodigo,
+        string EnfoqueEtiqueta,
+        bool TieneDatoCompra,
+        string Material,
+        int Cantidad,
+        decimal PrecioUnitario,
+        decimal Total,
+        string PrecioUnitarioTexto,
+        string TotalTexto);
+
+    private List<BitacoraRow> _registros = new();
+
+    private Dictionary<int, string> _usuariosPorId = new();
+    private Dictionary<int, string> _proyectosPorId = new();
+    private Dictionary<int, string> _clientesPorId = new();
+    private Dictionary<int, string> _materialesPorId = new();
+    private Dictionary<int, string> _proveedoresPorId = new();
+    private Dictionary<int, AmbienteInfo> _ambientesPorId = new();
+    private Dictionary<int, VisitaInfo> _visitasPorId = new();
+    private Dictionary<int, MedicionInfo> _medicionesPorId = new();
+    private List<CompraInfo> _compras = new();
+
+    private bool _cargando = true;
+
+    private string _textoBusqueda = string.Empty;
+    private string _filtroEnfoque = string.Empty;
+    private string _filtroModulo = string.Empty;
+    private int _filtroUsuarioId = 0;
+    private DateTime? _filtroFechaDesde = null;
+    private DateTime? _filtroFechaHasta = null;
+
+    private int _paginaActual = 1;
+    private int _tamanoPagina = 15;
+    private int _extraMostrados = 0;
+    private bool _mostrarTodos = false;
+
+    private bool HayFiltrosActivos =>
+        !string.IsNullOrWhiteSpace(_textoBusqueda)
+        || !string.IsNullOrWhiteSpace(_filtroEnfoque)
+        || !string.IsNullOrWhiteSpace(_filtroModulo)
+        || _filtroUsuarioId > 0
+        || _filtroFechaDesde.HasValue
+        || _filtroFechaHasta.HasValue;
+
+    private List<BitacoraRow> FiltradosCache => RegistrosFiltrados.ToList();
+
+    private bool MostrarColumnasCompra
+    {
+        get
+        {
+            var lista = FiltradosCache;
+            if (!lista.Any()) return false;
+
+            if (string.Equals(_filtroModulo, "Compras", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (lista.All(r => r.TieneDatoCompra))
+                return true;
+
+            if (!string.IsNullOrWhiteSpace(_textoBusqueda) &&
+                (_textoBusqueda.Contains("compra", StringComparison.OrdinalIgnoreCase)
+                 || _textoBusqueda.Contains("precio", StringComparison.OrdinalIgnoreCase)
+                 || _textoBusqueda.Contains("total", StringComparison.OrdinalIgnoreCase)))
+            {
+                return lista.Any(r => r.TieneDatoCompra);
+            }
+
+            return false;
+        }
+    }
+
+    private decimal TotalComprasFiltradas =>
+        FiltradosCache.Where(r => r.TieneDatoCompra).Sum(r => r.Total);
+
+    private string ObtenerDetalleFila(BitacoraRow row)
+    {
+        if (row.TieneDatoCompra && !MostrarColumnasCompra)
+        {
+            return $"{row.DescripcionLegible} Material: '{row.Material}' ({row.Cantidad} un.) · Unit.: {row.PrecioUnitarioTexto} · Total: {row.TotalTexto}.";
+        }
+        return row.DescripcionLegible;
+    }
+
+    private string ResumenConteosImpresion =>
+        $"Sistema: {TotalSistema} · Proyectos: {TotalProyectos} · Materiales: {TotalMateriales}";
+
+    private string ResumenFiltrosImpresion
+    {
+        get
+        {
+            var partes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(_filtroEnfoque)) partes.Add($"Enfoque: {_filtroEnfoque}");
+            if (!string.IsNullOrWhiteSpace(_filtroModulo)) partes.Add($"Módulo: {_filtroModulo}");
+            if (_filtroUsuarioId > 0)
+            {
+                var u = UsuariosDisponibles.FirstOrDefault(x => x.Id == _filtroUsuarioId)?.Nombre ?? $"#{_filtroUsuarioId}";
+                partes.Add($"Usuario: {u}");
+            }
+            if (_filtroFechaDesde.HasValue) partes.Add($"Desde: {_filtroFechaDesde.Value:dd/MM/yyyy}");
+            if (_filtroFechaHasta.HasValue) partes.Add($"Hasta: {_filtroFechaHasta.Value:dd/MM/yyyy}");
+            if (!string.IsNullOrWhiteSpace(_textoBusqueda)) partes.Add($"Búsqueda: \"{_textoBusqueda}\"");
+            return string.Join(" · ", partes);
+        }
+    }
+
+    private IEnumerable<string> ModulosDisponibles =>
+        _registros
+            .Select(r => r.ModuloEtiqueta)
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(m => m);
+
+    private IEnumerable<UsuarioItem> UsuariosDisponibles
+    {
+        get
+        {
+            var dict = new Dictionary<int, string>();
+            foreach (var kv in _usuariosPorId)
+                dict[kv.Key] = kv.Value;
+
+            foreach (var r in _registros)
+            {
+                if (r.UsuarioId > 0 && !dict.ContainsKey(r.UsuarioId))
+                    dict[r.UsuarioId] = r.NombreUsuario;
+            }
+
+            return dict.OrderBy(kv => kv.Value).Select(kv => new UsuarioItem(kv.Key, kv.Value));
+        }
+    }
+
+    private IEnumerable<BitacoraRow> RegistrosFiltrados =>
+        _registros.Where(r =>
+        {
+            if (!string.IsNullOrWhiteSpace(_filtroEnfoque)
+                && !string.Equals(r.EnfoqueCodigo, _filtroEnfoque, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(_filtroModulo)
+                && !string.Equals(r.ModuloEtiqueta, _filtroModulo, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(r.ModuloAfectado, _filtroModulo, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (_filtroUsuarioId > 0 && r.UsuarioId != _filtroUsuarioId)
+                return false;
+
+            if (_filtroFechaDesde.HasValue && r.FechaHora.Date < _filtroFechaDesde.Value.Date)
+                return false;
+
+            if (_filtroFechaHasta.HasValue && r.FechaHora.Date > _filtroFechaHasta.Value.Date)
+                return false;
+
+            if (string.IsNullOrWhiteSpace(_textoBusqueda))
+                return true;
+
+            return r.DescripcionLegible.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.DescripcionOriginal.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.Material.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.PrecioUnitarioTexto.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.TotalTexto.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.ModuloEtiqueta.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.EnfoqueEtiqueta.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || r.NombreUsuario.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase);
+        });
+
+    private int TotalFiltrados => FiltradosCache.Count;
+    private int TotalSistema => FiltradosCache.Count(r => r.EnfoqueCodigo == "Sistema");
+    private int TotalProyectos => FiltradosCache.Count(r => r.EnfoqueCodigo == "Proyectos");
+    private int TotalMateriales => FiltradosCache.Count(r => r.EnfoqueCodigo == "Materiales");
+
+    private int TotalPaginas => Math.Max(1, (int)Math.Ceiling(TotalFiltrados / (double)_tamanoPagina));
+
+    private int CantidadVisibleActual
+    {
+        get
+        {
+            if (_mostrarTodos) return TotalFiltrados;
+            if (_extraMostrados > 0) return Math.Min(TotalFiltrados, _tamanoPagina + _extraMostrados);
+            return _tamanoPagina;
+        }
+    }
+
+    private int QuedanPorMostrar => Math.Max(0, TotalFiltrados - CantidadVisibleActual);
+
+    private IEnumerable<BitacoraRow> RegistrosPaginados
+    {
+        get
+        {
+            var lista = FiltradosCache;
+            if (_mostrarTodos) return lista;
+            if (_extraMostrados > 0) return lista.Take(_tamanoPagina + _extraMostrados);
+
+            int pag = Math.Clamp(_paginaActual, 1, TotalPaginas);
+            return lista.Skip((pag - 1) * _tamanoPagina).Take(_tamanoPagina);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await AuthService.EsAdministradorAsync())
+        {
+            _cargando = false;
+            return;
+        }
+
+        await RefrescarTodo();
+    }
+
+    private async Task RefrescarTodo()
+    {
+        _cargando = true;
+        await Task.WhenAll(
+            CargarUsuarios(),
+            CargarProyectos(),
+            CargarClientes(),
+            CargarMateriales(),
+            CargarProveedores(),
+            CargarAmbientes(),
+            CargarVisitas(),
+            CargarMediciones(),
+            CargarCompras());
+
+        await CargarBitacora();
+    }
+
+    private void ResetearPaginacion()
+    {
+        _paginaActual = 1;
+        _extraMostrados = 0;
+        _mostrarTodos = false;
+    }
+
+    private void LimpiarFiltros()
+    {
+        _textoBusqueda = string.Empty;
+        _filtroEnfoque = string.Empty;
+        _filtroModulo = string.Empty;
+        _filtroUsuarioId = 0;
+        _filtroFechaDesde = null;
+        _filtroFechaHasta = null;
+        ResetearPaginacion();
+    }
+
+    private void PaginaAnterior()
+    {
+        if (_paginaActual > 1) _paginaActual--;
+    }
+
+    private void PaginaSiguiente()
+    {
+        if (_paginaActual < TotalPaginas) _paginaActual++;
+    }
+
+    private void MostrarMas() => _extraMostrados += _tamanoPagina;
+
+    private void VerTodos()
+    {
+        _mostrarTodos = true;
+        _extraMostrados = 0;
+    }
+
+    private void PaginarNormal()
+    {
+        _mostrarTodos = false;
+        _extraMostrados = 0;
+        _paginaActual = 1;
+    }
+
+    private static string FormatearNombreModulo(string modulo)
+    {
+        if (string.IsNullOrWhiteSpace(modulo)) return "Sistema";
+
+        var m = modulo.Trim();
+        return m.ToLowerInvariant() switch
+        {
+            "visitasentregas" or "visitaentrega" => "Visitas y Entregas",
+            "ambientes" or "ambiente" => "Ambientes",
+            "proyectos" or "proyecto" => "Proyectos",
+            "proyectomaterial" or "proyectosmateriales" => "Materiales de Obra",
+            "materiales" or "material" or "catalogo" => "Catálogo / Materiales",
+            "proveedores" or "proveedor" => "Proveedores",
+            "clientes" or "cliente" => "Clientes",
+            "mediciones" or "medicion" => "Mediciones",
+            "compras" or "compra" => "Compras",
+            "usuarios" or "usuario" => "Usuarios",
+            "auth" or "sesion" or "login" => "Acceso / Sesión",
+            _ => m
+        };
+    }
+
+    private static (string Codigo, string Etiqueta) ClasificarEnfoque(string modulo, string accion)
+    {
+        var texto = $"{modulo} {accion}".ToLowerInvariant();
+
+        if (texto.Contains("material")
+            || texto.Contains("catalogo")
+            || texto.Contains("catálogo")
+            || texto.Contains("proveedor")
+            || texto.Contains("compra")
+            || texto.Contains("stock"))
+        {
+            return ("Materiales", "Materiales / Catálogo");
+        }
+
+        if (texto.Contains("proyecto")
+            || texto.Contains("medicion")
+            || texto.Contains("medición")
+            || texto.Contains("visita")
+            || texto.Contains("entrega")
+            || texto.Contains("ambiente")
+            || texto.Contains("cliente")
+            || texto.Contains("obra"))
+        {
+            return ("Proyectos", "Proyecto / Obra");
+        }
+
+        return ("Sistema", "Programa / Sistema");
+    }
+
+    private static string NormalizarArticulosGenericos(string texto)
+    {
+        var t = texto;
+
+        bool esFemenino =
+            Regex.IsMatch(t, @"\b(entrega|visita|medici[oó]n|compra|categor[ií]a|notificaci[oó]n|obra|sesi[oó]n|contrase[nñ]a)\b", RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(t, @"\bla/el\b", esFemenino ? "la" : "el", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bel/la\b", esFemenino ? "la" : "el", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\buna/un\b", esFemenino ? "una" : "un", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bun/a\b", esFemenino ? "una" : "un", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bdel/de la\b", esFemenino ? "de la" : "del", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bal/a la\b", esFemenino ? "a la" : "al", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bnuevo/a\b", esFemenino ? "nueva" : "nuevo", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bregistrado/a\b", esFemenino ? "registrada" : "registrado", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\beliminado/a\b", esFemenino ? "eliminada" : "eliminado", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\bactualizado/a\b", esFemenino ? "actualizada" : "actualizado", RegexOptions.IgnoreCase);
+
+        return t;
+    }
+
+    private static bool YaContieneNombreEntreComillas(string texto, string nombre)
+    {
+        if (string.IsNullOrWhiteSpace(texto) || string.IsNullOrWhiteSpace(nombre))
+            return false;
+
+        return texto.Contains($"'{nombre.Trim()}'", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string ReemplazarReferenciasEntidades(string texto)
+    {
+        var t = texto;
+
+        t = Regex.Replace(
+            t,
+            @"\bproyecto\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, out int id) && _proyectosPorId.TryGetValue(id, out var nom))
+                    return YaContieneNombreEntreComillas(t, nom) ? "el proyecto" : $"el proyecto '{nom}'";
+                return "el proyecto";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\bcliente\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, out int id) && _clientesPorId.TryGetValue(id, out var nom))
+                    return YaContieneNombreEntreComillas(t, nom) ? "el cliente" : $"el cliente '{nom}'";
+                return "el cliente";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\bmaterial\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, out int id) && _materialesPorId.TryGetValue(id, out var nom))
+                    return YaContieneNombreEntreComillas(t, nom) ? "el material" : $"el material '{nom}'";
+                return "el material";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\bproveedor\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, out int id) && _proveedoresPorId.TryGetValue(id, out var nom))
+                    return YaContieneNombreEntreComillas(t, nom) ? "el proveedor" : $"el proveedor '{nom}'";
+                return "el proveedor";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\bambiente\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, out int id) && _ambientesPorId.TryGetValue(id, out var amb))
+                    return YaContieneNombreEntreComillas(t, amb.Nombre) ? "el ambiente" : $"el ambiente '{amb.Nombre}'";
+                return "el ambiente";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\b(usuario|operario|encargado|responsable)\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                var rolEtiqueta = m.Groups[1].Value.ToLowerInvariant();
+                if (int.TryParse(m.Groups[2].Value, out int id) && _usuariosPorId.TryGetValue(id, out var nom))
+                    return YaContieneNombreEntreComillas(t, nom) ? $"el {rolEtiqueta}" : $"el {rolEtiqueta} '{nom}'";
+                return $"el {rolEtiqueta}";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\bmedici[oó]n\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            m =>
+            {
+                if (int.TryParse(m.Groups[1].Value, out int id) && _medicionesPorId.TryGetValue(id, out var med))
+                {
+                    var partes = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(med.Detalle)) partes.Add(med.Detalle);
+                    if (med.AmbienteId > 0 && _ambientesPorId.TryGetValue(med.AmbienteId, out var a)) partes.Add($"en '{a.Nombre}'");
+                    if (med.ProyectoId > 0 && _proyectosPorId.TryGetValue(med.ProyectoId, out var p)) partes.Add($"del proyecto '{p}'");
+                    return partes.Count > 0 ? $"la medición ({string.Join(" · ", partes)})" : "la medición";
+                }
+                return "la medición";
+            },
+            RegexOptions.IgnoreCase);
+
+        t = Regex.Replace(
+            t,
+            @"\bcompra\s*(?:con\s*)?(?:ID\s*)?#?(\d+)\b",
+            "la compra",
+            RegexOptions.IgnoreCase);
+
+        return t;
+    }
+
+    private DatosCompraColumna ExtraerDatosCompra(string original, DateTime fechaEvento)
+    {
+        var mViejo = Regex.Match(
+            original,
+            @"compra\s+de\s+(\d+)\s+de\s+'([^']+)'\s+al\s+proveedor\s+'([^']+)'(?:\s*\(stock\s+actual:\s*(\d+)\))?",
+            RegexOptions.IgnoreCase);
+
+        if (mViejo.Success)
+        {
+            int cantidad = int.TryParse(mViejo.Groups[1].Value, out int c) ? c : 0;
+            string material = mViejo.Groups[2].Value.Trim();
+            string proveedor = mViejo.Groups[3].Value.Trim();
+            string stockTexto = mViejo.Groups[4].Success ? $" (stock actual: {mViejo.Groups[4].Value})" : string.Empty;
+            string detalle = $"Compra registrada al proveedor '{proveedor}'{stockTexto}.";
+
+            var detMatch = _compras
+                .Where(x => string.Equals(x.Proveedor, proveedor, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(x => fechaEvento != default && x.Fecha != default
+                    ? Math.Abs((x.Fecha - fechaEvento).TotalMinutes)
+                    : double.MaxValue)
+                .SelectMany(x => x.Detalles)
+                .FirstOrDefault(d => string.Equals(d.Material, material, StringComparison.OrdinalIgnoreCase) && d.Cantidad == cantidad)
+                ?? _compras
+                    .Where(x => string.Equals(x.Proveedor, proveedor, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(x => fechaEvento != default && x.Fecha != default
+                        ? Math.Abs((x.Fecha - fechaEvento).TotalMinutes)
+                        : double.MaxValue)
+                    .SelectMany(x => x.Detalles)
+                    .FirstOrDefault(d => string.Equals(d.Material, material, StringComparison.OrdinalIgnoreCase));
+
+            if (detMatch is not null && detMatch.PrecioUnitario > 0)
+            {
+                decimal total = cantidad * detMatch.PrecioUnitario;
+                return new DatosCompraColumna(
+                    true,
+                    detalle,
+                    material,
+                    cantidad,
+                    detMatch.PrecioUnitario,
+                    total,
+                    detMatch.PrecioUnitario.ToString("C2", _cultura),
+                    total.ToString("C2", _cultura));
+            }
+
+            return new DatosCompraColumna(true, detalle, material, cantidad, 0m, 0m, "Sin dato", "Sin dato");
+        }
+
+        var mNuevo = Regex.Match(
+            original,
+            @"registr[óo]\s+([^\s]+)\s+([^\s]+)\s+del\s+proveedor\s+'([^']+)'.*?\[([^\]]+)\]",
+            RegexOptions.IgnoreCase);
+
+        if (!mNuevo.Success)
+        {
+            mNuevo = Regex.Match(
+                original,
+                @"proveedor\s+'([^']+)'.*?\[([^\]]+)\]",
+                RegexOptions.IgnoreCase);
+        }
+
+        if (mNuevo.Success)
+        {
+            string tipoComp = mNuevo.Groups.Count >= 5 ? mNuevo.Groups[1].Value.Trim() : string.Empty;
+            string nroComp = mNuevo.Groups.Count >= 5 ? mNuevo.Groups[2].Value.Trim() : string.Empty;
+            string proveedor = mNuevo.Groups.Count >= 5 ? mNuevo.Groups[3].Value.Trim() : mNuevo.Groups[1].Value.Trim();
+            string itemsTexto = mNuevo.Groups.Count >= 5 ? mNuevo.Groups[4].Value.Trim() : mNuevo.Groups[2].Value.Trim();
+
+            var matchesItems = Regex.Matches(itemsTexto, @"(\d+)\s*x\s*'([^']+)'", RegexOptions.IgnoreCase);
+            int cantidadTotal = 0;
+            var nombresMateriales = new List<string>();
+
+            foreach (Match mi in matchesItems)
+            {
+                if (int.TryParse(mi.Groups[1].Value, out int cantItem))
+                    cantidadTotal += cantItem;
+
+                string nomItem = mi.Groups[2].Value.Trim();
+                if (!string.IsNullOrWhiteSpace(nomItem) && !nombresMateriales.Contains(nomItem, StringComparer.OrdinalIgnoreCase))
+                    nombresMateriales.Add(nomItem);
+            }
+
+            string materialResumen = nombresMateriales.Count > 0 ? string.Join(", ", nombresMateriales) : itemsTexto;
+            string comprobanteRef = !string.IsNullOrWhiteSpace(tipoComp) || !string.IsNullOrWhiteSpace(nroComp)
+                ? $" ({$"{tipoComp} {nroComp}".Trim()})"
+                : string.Empty;
+            string detalle = $"Compra registrada{comprobanteRef} al proveedor '{proveedor}' [{itemsTexto}].";
+
+            var compraMatch = _compras
+                .Where(x => string.Equals(x.Proveedor, proveedor, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(x => fechaEvento != default && x.Fecha != default
+                    ? Math.Abs((x.Fecha - fechaEvento).TotalMinutes)
+                    : double.MaxValue)
+                .FirstOrDefault(x => nombresMateriales.Count == 0 ||
+                    x.Detalles.Any(d => nombresMateriales.Contains(d.Material, StringComparer.OrdinalIgnoreCase)))
+                ?? _compras
+                    .Where(x => string.Equals(x.Proveedor, proveedor, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(x => fechaEvento != default && x.Fecha != default
+                        ? Math.Abs((x.Fecha - fechaEvento).TotalMinutes)
+                        : double.MaxValue)
+                    .FirstOrDefault();
+
+            decimal totalCalculado = 0m;
+            decimal precioUnitarioReferencia = 0m;
+            bool encontroPrecios = false;
+
+            if (compraMatch is not null && compraMatch.Detalles.Count > 0)
+            {
+                foreach (Match mi in matchesItems)
+                {
+                    int cantItem = int.TryParse(mi.Groups[1].Value, out int ci) ? ci : 0;
+                    string nomItem = mi.Groups[2].Value.Trim();
+
+                    var det = compraMatch.Detalles
+                        .FirstOrDefault(d => string.Equals(d.Material, nomItem, StringComparison.OrdinalIgnoreCase) && (cantItem == 0 || d.Cantidad == cantItem))
+                        ?? compraMatch.Detalles
+                            .FirstOrDefault(d => string.Equals(d.Material, nomItem, StringComparison.OrdinalIgnoreCase));
+
+                    if (det is not null && det.PrecioUnitario > 0)
+                    {
+                        encontroPrecios = true;
+                        precioUnitarioReferencia = det.PrecioUnitario;
+                        totalCalculado += (cantItem > 0 ? cantItem : det.Cantidad) * det.PrecioUnitario;
+                    }
+                }
+
+                if (!encontroPrecios && compraMatch.Total > 0)
+                {
+                    encontroPrecios = true;
+                    totalCalculado = compraMatch.Total;
+                    if (cantidadTotal > 0)
+                        precioUnitarioReferencia = Math.Round(compraMatch.Total / cantidadTotal, 2);
+                }
+            }
+
+            if (encontroPrecios)
+            {
+                string unitTexto = nombresMateriales.Count == 1 && precioUnitarioReferencia > 0
+                    ? precioUnitarioReferencia.ToString("C2", _cultura)
+                    : (precioUnitarioReferencia > 0 ? $"~{precioUnitarioReferencia.ToString("C2", _cultura)}" : "Varios");
+
+                return new DatosCompraColumna(
+                    true,
+                    detalle,
+                    materialResumen,
+                    cantidadTotal,
+                    precioUnitarioReferencia,
+                    totalCalculado,
+                    unitTexto,
+                    totalCalculado.ToString("C2", _cultura));
+            }
+
+            return new DatosCompraColumna(true, detalle, materialResumen, cantidadTotal, 0m, 0m, "Sin dato", "Sin dato");
+        }
+
+        return new DatosCompraColumna(false, string.Empty, string.Empty, 0, 0m, 0m, string.Empty, string.Empty);
+    }
+
+    private string HumanizarRegistro(BitacoraRegistroInterno actual, List<BitacoraRegistroInterno> todosOrdenados, int indiceActual)
+    {
+        var original = (actual.DescripcionAccion ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(original))
+            return "Actividad registrada en el sistema.";
+
+        var modulo = (actual.ModuloAfectado ?? string.Empty).Trim();
+        var texto = NormalizarArticulosGenericos(original);
+
+        bool yaTieneDetalleEnriquecido =
+            texto.Contains("->") ||
+            texto.Contains("→") ||
+            texto.Contains("motivo", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains("stock", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains("estado", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains(" mm", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains("email:", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains("rol:", StringComparison.OrdinalIgnoreCase);
+
+        if (modulo.Contains("visita", StringComparison.OrdinalIgnoreCase) ||
+            modulo.Contains("entrega", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains("Entrega de Mueble", StringComparison.OrdinalIgnoreCase) ||
+            texto.Contains("Visita de ", StringComparison.OrdinalIgnoreCase))
+        {
+            int visitaId = 0;
+            var mVisita = Regex.Match(texto, @"(?:visita/entrega|visita|entrega)\s*(?:ID\s*)?#?(\d+)", RegexOptions.IgnoreCase);
+            if (mVisita.Success) int.TryParse(mVisita.Groups[1].Value, out visitaId);
+            if (visitaId == 0)
+            {
+                var mPar = Regex.Match(texto, @"\(ID\s*(\d+)\)", RegexOptions.IgnoreCase);
+                if (mPar.Success) int.TryParse(mPar.Groups[1].Value, out visitaId);
+            }
+
+            if (visitaId > 0 && _visitasPorId.TryGetValue(visitaId, out var vInfo))
+            {
+                var tipoLimpio = Regex.Replace(vInfo.TipoEvento.ToLowerInvariant(), @"\s*/\s*", " y ");
+                var nomProy = vInfo.ProyectoId > 0 && _proyectosPorId.TryGetValue(vInfo.ProyectoId, out var pNom)
+                    ? $" del proyecto '{pNom}'"
+                    : string.Empty;
+                var cuando = !string.IsNullOrWhiteSpace(vInfo.FechaTexto)
+                    ? $" para el {vInfo.FechaTexto}{(!string.IsNullOrWhiteSpace(vInfo.HorarioTexto) ? $" ({vInfo.HorarioTexto})" : string.Empty)}"
+                    : string.Empty;
+
+                if (texto.Contains("elimin", StringComparison.OrdinalIgnoreCase) || texto.Contains("quit", StringComparison.OrdinalIgnoreCase))
+                    return $"Se quitó de la agenda la {tipoLimpio}{nomProy}{cuando}.";
+
+                if (texto.Contains("actualiz", StringComparison.OrdinalIgnoreCase) || texto.Contains("modific", StringComparison.OrdinalIgnoreCase))
+                    return $"Se reprogramó la {tipoLimpio}{nomProy}{cuando}.";
+
+                if (texto.Contains("program", StringComparison.OrdinalIgnoreCase) || texto.Contains("agend", StringComparison.OrdinalIgnoreCase) || texto.Contains("cre", StringComparison.OrdinalIgnoreCase))
+                    return $"Se agendó la {tipoLimpio}{nomProy}{cuando}.";
+            }
+
+            texto = ReemplazarReferenciasEntidades(texto);
+            texto = Regex.Replace(texto, @"\bvisita de medici[oó]n\s*/\s*presupuesto\b", "visita de medición y presupuesto", RegexOptions.IgnoreCase);
+            texto = Regex.Replace(texto, @"visita/entrega\s*(?:ID\s*)?#?\d+", "evento de agenda", RegexOptions.IgnoreCase);
+            texto = Regex.Replace(texto, @"'Entrega de Mueble'", "entrega de mueble", RegexOptions.IgnoreCase);
+            texto = Regex.Replace(texto, @"'Visita de Medición'", "visita de medición", RegexOptions.IgnoreCase);
+            texto = Regex.Replace(texto, @"'Visita de Presupuesto'", "visita de presupuesto", RegexOptions.IgnoreCase);
+            return AsegurarPuntoFinal(LimpiarEspacios(texto));
+        }
+
+        if (modulo.Contains("ambiente", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(texto, @"\bambiente\b", RegexOptions.IgnoreCase))
+        {
+            var mActAmb = Regex.Match(
+                original,
+                @"actualiz[óo]\s+el\s+ambiente\s*(?:ID\s*)?#?(\d+)\s*(?:con\s+)?nombre\s*'([^']+)'",
+                RegexOptions.IgnoreCase);
+
+            if (mActAmb.Success)
+            {
+                string ambIdStr = mActAmb.Groups[1].Value;
+                string nombreNuevo = mActAmb.Groups[2].Value.Trim();
+
+                var anterior = todosOrdenados
+                    .Skip(indiceActual + 1)
+                    .FirstOrDefault(x =>
+                        x.ModuloAfectado.Contains("ambiente", StringComparison.OrdinalIgnoreCase) &&
+                        Regex.IsMatch(x.DescripcionAccion ?? string.Empty, $@"\bambiente\s*(?:ID\s*)?#?{Regex.Escape(ambIdStr)}\b", RegexOptions.IgnoreCase));
+
+                if (anterior is not null)
+                {
+                    var mPrev = Regex.Match(anterior.DescripcionAccion, @"nombre\s*'([^']+)'", RegexOptions.IgnoreCase);
+                    if (!mPrev.Success)
+                        mPrev = Regex.Match(anterior.DescripcionAccion, @"ambiente\s*'([^']+)'", RegexOptions.IgnoreCase);
+
+                    if (mPrev.Success && !string.Equals(mPrev.Groups[1].Value.Trim(), nombreNuevo, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return $"Se corrigió el nombre del ambiente de '{mPrev.Groups[1].Value.Trim()}' a '{nombreNuevo}'.";
+                    }
+                }
+
+                return $"Se actualizó el nombre del ambiente a '{nombreNuevo}'.";
+            }
+
+            var mCreoAmb = Regex.Match(
+                original,
+                @"cre[óo]\s+el\s+ambiente\s*'([^']+)'(?:\s*para\s+el\s+proyecto\s*(?:ID\s*)?#?(\d+))?",
+                RegexOptions.IgnoreCase);
+
+            if (mCreoAmb.Success)
+            {
+                string nomAmb = mCreoAmb.Groups[1].Value.Trim();
+                if (int.TryParse(mCreoAmb.Groups[2].Value, out int pId) && _proyectosPorId.TryGetValue(pId, out var nomProy))
+                {
+                    return $"Se creó el ambiente '{nomAmb}' y se vinculó al proyecto '{nomProy}'.";
+                }
+                return $"Se creó el ambiente '{nomAmb}'.";
+            }
+        }
+
+        if (!yaTieneDetalleEnriquecido)
+        {
+            var mActGen = Regex.Match(
+                texto,
+                @"actualiz[óo]\s+(?:el|la)\s+(proyecto|cliente|material|proveedor)\s*(?:ID\s*)?#?(\d+)\s*(?:con\s+)?nombre\s*'([^']+)'",
+                RegexOptions.IgnoreCase);
+
+            if (mActGen.Success)
+            {
+                string entidad = mActGen.Groups[1].Value.ToLowerInvariant();
+                string idStr = mActGen.Groups[2].Value;
+                string nombreNuevo = mActGen.Groups[3].Value.Trim();
+
+                var anterior = todosOrdenados
+                    .Skip(indiceActual + 1)
+                    .FirstOrDefault(x =>
+                        Regex.IsMatch(x.DescripcionAccion ?? string.Empty, $@"\b{Regex.Escape(entidad)}\s*(?:ID\s*)?#?{Regex.Escape(idStr)}\b", RegexOptions.IgnoreCase));
+
+                if (anterior is not null)
+                {
+                    var mPrev = Regex.Match(anterior.DescripcionAccion, @"(?:nombre\s*)?'([^']+)'", RegexOptions.IgnoreCase);
+                    if (mPrev.Success && !string.Equals(mPrev.Groups[1].Value.Trim(), nombreNuevo, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return $"Se actualizó el {entidad}: cambió el nombre de '{mPrev.Groups[1].Value.Trim()}' a '{nombreNuevo}'.";
+                    }
+                }
+
+                return $"Se actualizó el {entidad} '{nombreNuevo}'.";
+            }
+
+            var mActMat = Regex.Match(
+                original,
+                @"actualiz[óo]\s+(?:el\s+)?material\s*(?:ID\s*)?#?(\d+)",
+                RegexOptions.IgnoreCase);
+
+            if (mActMat.Success && int.TryParse(mActMat.Groups[1].Value, out int matId))
+            {
+                _materialesPorId.TryGetValue(matId, out var nombreActualMat);
+
+                var anteriorMat = todosOrdenados
+                    .Skip(indiceActual + 1)
+                    .FirstOrDefault(x =>
+                        Regex.IsMatch(x.DescripcionAccion ?? string.Empty, $@"\bmaterial\s*(?:ID\s*)?#?{matId}\b", RegexOptions.IgnoreCase));
+
+                if (anteriorMat is not null)
+                {
+                    var mNomPrev = Regex.Match(anteriorMat.DescripcionAccion ?? string.Empty, @"'([^']+)'");
+                    if (mNomPrev.Success &&
+                        !string.IsNullOrWhiteSpace(nombreActualMat) &&
+                        !string.Equals(mNomPrev.Groups[1].Value.Trim(), nombreActualMat.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return $"Se actualizó el material: cambió el nombre de '{mNomPrev.Groups[1].Value.Trim()}' a '{nombreActualMat.Trim()}'.";
+                    }
+                }
+            }
+        }
+
+        var mActProy = Regex.Match(
+            original,
+            @"actualiz[óo]\s+(?:el\s+)?proyecto\s*(?:ID\s*)?#?(\d+)",
+            RegexOptions.IgnoreCase);
+
+        if (mActProy.Success && int.TryParse(mActProy.Groups[1].Value, out int proyId))
+        {
+            _proyectosPorId.TryGetValue(proyId, out var nombreActual);
+
+            var anteriorProy = todosOrdenados
+                .Skip(indiceActual + 1)
+                .FirstOrDefault(x =>
+                    Regex.IsMatch(x.DescripcionAccion ?? string.Empty, $@"\bproyecto\s*(?:ID\s*)?#?{proyId}\b", RegexOptions.IgnoreCase));
+
+            if (anteriorProy is not null)
+            {
+                var mNomPrev = Regex.Match(anteriorProy.DescripcionAccion ?? string.Empty, @"'([^']+)'");
+                if (mNomPrev.Success &&
+                    !string.IsNullOrWhiteSpace(nombreActual) &&
+                    !string.Equals(mNomPrev.Groups[1].Value.Trim(), nombreActual.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"Se actualizó el proyecto: cambió el nombre de '{mNomPrev.Groups[1].Value.Trim()}' a '{nombreActual.Trim()}'.";
+                }
+            }
+        }
+
+        texto = ReemplazarReferenciasEntidades(texto);
+        texto = Regex.Replace(texto, @"\bvisita de medici[oó]n\s*/\s*presupuesto\b", "visita de medición y presupuesto", RegexOptions.IgnoreCase);
+        texto = Regex.Replace(texto, @"\s*\(ID\s*\d+\)", string.Empty, RegexOptions.IgnoreCase);
+        texto = Regex.Replace(texto, @"\bcon\s+ID\s*#?\d+\b", string.Empty, RegexOptions.IgnoreCase);
+        texto = Regex.Replace(texto, @"\bID\s*#?\d+\b", string.Empty, RegexOptions.IgnoreCase);
+
+        return AsegurarPuntoFinal(LimpiarEspacios(texto));
+    }
+
+    private static string LimpiarEspacios(string s)
+    {
+        var limpio = Regex.Replace(s, @"\b(el|la|los|las|un|una|unos|unas|del|al)\s+\1\b", "$1", RegexOptions.IgnoreCase);
+        return Regex.Replace(limpio, @"\s{2,}", " ").Trim();
+    }
+
+    private static string AsegurarPuntoFinal(string s) =>
+        string.IsNullOrWhiteSpace(s) ? s : (s.EndsWith('.') || s.EndsWith('!') || s.EndsWith('?') ? s : $"{s}.");
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task CargarCompras()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/compras");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<CompraInfo>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int provId = LeerInt(item, "proveedorId");
+                string prov = LeerString(item, "nombreProveedor", "razonSocial", "nombre");
+                if (string.IsNullOrWhiteSpace(prov))
+                    prov = LeerSubString(item, "proveedor", "razonSocial");
+                if (string.IsNullOrWhiteSpace(prov) && provId > 0 && _proveedoresPorId.TryGetValue(provId, out var pNom))
+                    prov = pNom;
+
+                DateTime fecha = LeerDateTime(item, "fechaCompra", "fecha", "creadoEn");
+                decimal total = LeerDecimal(item, "total");
+
+                var detalles = new List<CompraDetalleInfo>();
+                if (item.TryGetProperty("detalles", out var detArray) && detArray.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var d in detArray.EnumerateArray())
+                    {
+                        int matId = LeerInt(d, "materialId");
+                        string mat = LeerString(d, "nombreMaterial", "nombreColorDiseno", "material");
+                        if (string.IsNullOrWhiteSpace(mat) && matId > 0 && _materialesPorId.TryGetValue(matId, out var mNom))
+                            mat = mNom;
+
+                        int cant = LeerInt(d, "cantidad", "cantidadComprada");
+                        decimal precio = LeerDecimal(d, "precioUnitario", "precio", "costoUnitario", "valorUnitario");
+
+                        detalles.Add(new CompraDetalleInfo(mat.Trim(), cant, precio));
+                    }
+                }
+
+                lista.Add(new CompraInfo(prov.Trim(), fecha, total, detalles));
+            }
+
+            _compras = lista;
+        }
+        catch
+        {
+            _compras = new();
+        }
+    }
+
+    private async Task CargarUsuarios()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/usuarios?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, string>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "usuarioId", "id");
+                string nombre = LeerString(item, "nombre", "nombreCompleto");
+                string apellido = LeerString(item, "apellido");
+                string completo = $"{nombre} {apellido}".Trim();
+                if (string.IsNullOrWhiteSpace(completo))
+                    completo = LeerString(item, "nombreUsuario", "email");
+
+                if (id > 0 && !string.IsNullOrWhiteSpace(completo))
+                    dict[id] = completo;
+            }
+
+            _usuariosPorId = dict;
+        }
+        catch
+        {
+            _usuariosPorId = new();
+        }
+    }
+
+    private async Task CargarProyectos()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/proyectos?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, string>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "proyectoId", "id");
+                string nombre = LeerString(item, "nombreProyecto", "nombre");
+                if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                    dict[id] = nombre.Trim();
+            }
+
+            _proyectosPorId = dict;
+        }
+        catch
+        {
+            _proyectosPorId = new();
+        }
+    }
+
+    private async Task CargarClientes()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/clientes?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, string>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "clienteId", "id");
+                string nombre = LeerString(item, "nombre");
+                string apellido = LeerString(item, "apellido");
+                string completo = $"{nombre} {apellido}".Trim();
+                if (string.IsNullOrWhiteSpace(completo))
+                    completo = LeerString(item, "razonSocial", "nombreCompleto");
+
+                if (id > 0 && !string.IsNullOrWhiteSpace(completo))
+                    dict[id] = completo;
+            }
+
+            _clientesPorId = dict;
+        }
+        catch
+        {
+            _clientesPorId = new();
+        }
+    }
+
+    private async Task CargarMateriales()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/materiales?page=1&pageSize=300");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, string>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "materialId", "id");
+                string nombre = LeerString(item, "nombreColorDiseno", "nombreMaterial", "nombre", "descripcion");
+                if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                    dict[id] = nombre.Trim();
+            }
+
+            _materialesPorId = dict;
+        }
+        catch
+        {
+            _materialesPorId = new();
+        }
+    }
+
+    private async Task CargarProveedores()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/proveedores?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, string>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "proveedorId", "idProveedor", "id");
+                string nombre = LeerString(item, "razonSocial", "nombreProveedor", "nombre");
+                if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                    dict[id] = nombre.Trim();
+            }
+
+            _proveedoresPorId = dict;
+        }
+        catch
+        {
+            _proveedoresPorId = new();
+        }
+    }
+
+    private async Task CargarAmbientes()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/ambientes?page=1&pageSize=300");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, AmbienteInfo>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "ambienteId", "id");
+                int pId = LeerInt(item, "proyectoId");
+                string nombre = LeerString(item, "nombreAmbiente", "nombre", "descripcion");
+                if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                    dict[id] = new AmbienteInfo(id, pId, nombre.Trim());
+            }
+
+            _ambientesPorId = dict;
+        }
+        catch
+        {
+            _ambientesPorId = new();
+        }
+    }
+
+    private async Task CargarVisitas()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/visitasentregas?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, VisitaInfo>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "visitaId", "visitaEntregaId", "id");
+                int pId = LeerInt(item, "proyectoId");
+                string tipo = LeerString(item, "tipoEvento", "tipoVisita", "tipo");
+                if (string.IsNullOrWhiteSpace(tipo)) tipo = "Visita / Entrega";
+
+                DateTime fecha = LeerDateTime(item, "fecha", "fechaVisita", "fechaProgramada");
+                string fechaTexto = fecha != default ? fecha.ToString("dd/MM/yyyy") : string.Empty;
+
+                string hIni = LeerString(item, "horaInicio");
+                string hFin = LeerString(item, "horaFin");
+                string hiCorto = hIni.Length >= 5 ? hIni[..5] : hIni;
+                string hfCorto = hFin.Length >= 5 ? hFin[..5] : hFin;
+                string horario = !string.IsNullOrWhiteSpace(hiCorto) && !string.IsNullOrWhiteSpace(hfCorto)
+                    ? $"{hiCorto} a {hfCorto}"
+                    : hiCorto;
+
+                if (id > 0)
+                    dict[id] = new VisitaInfo(id, pId, tipo, fechaTexto, horario);
+            }
+
+            _visitasPorId = dict;
+        }
+        catch
+        {
+            _visitasPorId = new();
+        }
+    }
+
+    private async Task CargarMediciones()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/mediciones");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var dict = new Dictionary<int, MedicionInfo>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "medicionId", "id");
+                int pId = LeerInt(item, "proyectoId");
+                int aId = LeerInt(item, "ambienteId");
+                string det = LeerString(item, "nombreMueble", "etiquetaModulo", "mueble", "descripcion", "observaciones");
+                if (id > 0)
+                    dict[id] = new MedicionInfo(id, pId, aId, det.Trim());
+            }
+
+            _medicionesPorId = dict;
+        }
+        catch
+        {
+            _medicionesPorId = new();
+        }
+    }
+
+    private async Task CargarBitacora()
+    {
+        try
+        {
+            _cargando = true;
+            var rutas = new[] { "api/bitacora", "api/bitacora-actividades", "api/bitacoras" };
+            bool cargadoOk = false;
+
+            foreach (var ruta in rutas)
+            {
+                var req = await CrearRequestConToken(HttpMethod.Get, ruta);
+                var res = await Http.SendAsync(req);
+                if (!res.IsSuccessStatusCode) continue;
+
+                var json = await res.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var crudos = new List<BitacoraRegistroInterno>();
+
+                foreach (var item in ExtraerArray(doc.RootElement))
+                {
+                    int logId = LeerInt(item, "logId", "id", "bitacoraId");
+                    int usuarioId = LeerInt(item, "usuarioId", "idUsuario");
+                    string nombreUsuario = LeerString(item, "nombreUsuario", "usuarioNombre", "nombreCompleto", "usuario");
+                    string accion = LeerString(item, "descripcionAccion", "accion", "descripcion", "detalle");
+                    string modulo = LeerString(item, "moduloAfectado", "modulo", "categoria");
+                    DateTime fecha = LeerDateTime(item, "fechaHora", "fecha", "creadoEn");
+
+                    if (string.IsNullOrWhiteSpace(nombreUsuario))
+                    {
+                        nombreUsuario = usuarioId > 0 && _usuariosPorId.TryGetValue(usuarioId, out var uNom)
+                            ? uNom
+                            : (usuarioId > 0 ? $"Usuario #{usuarioId}" : "Sistema");
+                    }
+
+                    crudos.Add(new BitacoraRegistroInterno(logId, usuarioId, nombreUsuario, accion, modulo, fecha));
+                }
+
+                var ordenados = crudos
+                    .OrderByDescending(r => r.FechaHora)
+                    .ThenByDescending(r => r.LogId)
+                    .ToList();
+
+                var listaFinal = new List<BitacoraRow>(ordenados.Count);
+                for (int i = 0; i < ordenados.Count; i++)
+                {
+                    var r = ordenados[i];
+                    var (cod, etiq) = ClasificarEnfoque(r.ModuloAfectado, r.DescripcionAccion);
+                    string moduloEtiqueta = FormatearNombreModulo(r.ModuloAfectado);
+                    string legible = HumanizarRegistro(r, ordenados, i);
+
+                    var compra = ExtraerDatosCompra(r.DescripcionAccion ?? string.Empty, r.FechaHora);
+                    string detalleFinal = compra.EsCompra ? compra.DetalleLimpio : legible;
+
+                    listaFinal.Add(new BitacoraRow(
+                        r.LogId,
+                        r.UsuarioId,
+                        r.NombreUsuario,
+                        r.DescripcionAccion,
+                        detalleFinal,
+                        r.ModuloAfectado,
+                        moduloEtiqueta,
+                        r.FechaHora == default ? DateTime.Now : r.FechaHora,
+                        cod,
+                        etiq,
+                        compra.EsCompra,
+                        compra.Material,
+                        compra.Cantidad,
+                        compra.PrecioUnitario,
+                        compra.Total,
+                        compra.PrecioUnitarioTexto,
+                        compra.TotalTexto));
+                }
+
+                _registros = listaFinal;
+                cargadoOk = true;
+                break;
+            }
+
+            if (!cargadoOk)
+            {
+                Snackbar.Add("No se pudieron cargar los registros de bitácora.", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar bitácora: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private async Task ExportarCsv()
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("LogId;FechaHora;Enfoque;Modulo;UsuarioId;Usuario;DetalleEvento;Material;Cantidad;PrecioUnitario;Total;RegistroOriginal");
+
+            foreach (var r in FiltradosCache)
+            {
+                sb.AppendLine(string.Join(";",
+                    r.LogId,
+                    EscaparCsv(r.FechaHora.ToString("yyyy-MM-dd HH:mm:ss")),
+                    EscaparCsv(r.EnfoqueEtiqueta),
+                    EscaparCsv(r.ModuloEtiqueta),
+                    r.UsuarioId,
+                    EscaparCsv(r.NombreUsuario),
+                    EscaparCsv(ObtenerDetalleFila(r)),
+                    EscaparCsv(r.TieneDatoCompra ? r.Material : string.Empty),
+                    r.TieneDatoCompra ? r.Cantidad : 0,
+                    EscaparCsv(r.TieneDatoCompra ? r.PrecioUnitarioTexto : string.Empty),
+                    EscaparCsv(r.TieneDatoCompra ? r.TotalTexto : string.Empty),
+                    EscaparCsv(r.DescripcionOriginal)));
+            }
+
+            var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray();
+            var base64 = Convert.ToBase64String(bytes);
+            var nombreArchivo = $"reporte_bitacora_{DateTime.Now:yyyyMMdd_HHmm}.csv";
+
+            await JS.InvokeVoidAsync("eval", $@"
+                (() => {{
+                    const link = document.createElement('a');
+                    link.href = 'data:text/csv;charset=utf-8;base64,{base64}';
+                    link.download = '{nombreArchivo}';
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                }})();
+            ");
+
+            Snackbar.Add("Reporte CSV descargado correctamente.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al exportar CSV: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task ImprimirReporte()
+    {
+        bool mostrarTodosAnterior = _mostrarTodos;
+        int extraAnterior = _extraMostrados;
+        int paginaAnterior = _paginaActual;
+
+        try
+        {
+            if (TotalFiltrados > _tamanoPagina && !_mostrarTodos)
+            {
+                _mostrarTodos = true;
+                StateHasChanged();
+                await Task.Delay(50);
+            }
+
+            await JS.InvokeVoidAsync("window.print");
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"No se pudo abrir la impresión: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _mostrarTodos = mostrarTodosAnterior;
+            _extraMostrados = extraAnterior;
+            _paginaActual = paginaAnterior;
+            StateHasChanged();
+        }
+    }
+
+    private static string EscaparCsv(string valor)
+    {
+        var limpio = (valor ?? string.Empty).Replace("\r", " ").Replace("\n", " ");
+        if (limpio.Contains(';') || limpio.Contains('"'))
+        {
+            return $"\"{limpio.Replace("\"", "\"\"")}\"";
+        }
+        return limpio;
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "compras" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static decimal LeerDecimal(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetDecimal(out decimal d))
+                return d;
+            if (p.Value.ValueKind == JsonValueKind.String &&
+                decimal.TryParse(p.Value.GetString(), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal ps))
+                return ps;
+        }
+        return 0m;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private static string LeerSubString(JsonElement el, string objKey, string propKey)
+    {
+        foreach (var p in el.EnumerateObject())
+        {
+            if (string.Equals(p.Name, objKey, StringComparison.OrdinalIgnoreCase) &&
+                p.Value.ValueKind == JsonValueKind.Object)
+            {
+                return LeerString(p.Value, propKey);
+            }
+        }
+        return string.Empty;
+    }
+
+    private static DateTime LeerDateTime(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) ||
+                p.Value.ValueKind != JsonValueKind.String)
+                continue;
+
+            var raw = p.Value.GetString();
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+
+            if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dtInv))
+                return dtInv;
+
+            if (DateTime.TryParse(raw, _cultura, DateTimeStyles.AssumeLocal, out var dtLocal))
+                return dtLocal;
+        }
+        return default;
+    }
+}

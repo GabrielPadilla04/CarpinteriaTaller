@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using TP5_Servicios_API_REST.Models;
+using TP5_Servicios_API_REST.DTOs.Compra;
+using TP5_Servicios_API_REST.Excepciones;
 using TP5_Servicios_API_REST.Services;
 
 namespace TP5_Servicios_API_REST.Controllers
@@ -18,28 +19,53 @@ namespace TP5_Servicios_API_REST.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> ObtenerTodas()
+        public async Task<ActionResult<List<CompraResponseDto>>> ObtenerTodas()
         {
-            var compras = await _compraService.ObtenerTodas();
-            return Ok(compras);
+            try
+            {
+                var compras = await _compraService.ObtenerTodas();
+                return Ok(compras);
+            }
+            catch (BaseDeDatosException ex)
+            {
+                return StatusCode(500, new { mensaje = ex.Message });
+            }
         }
 
         [HttpGet("{id}")]
-        public async Task<IActionResult> ObtenerPorId(int id)
+        public async Task<ActionResult<CompraResponseDto>> ObtenerPorId(int id)
         {
-            var compra = await _compraService.ObtenerPorId(id);
-            if (compra == null)
+            try
             {
-                return NotFound();
+                var compra = await _compraService.ObtenerPorId(id);
+                return Ok(compra);
             }
-            return Ok(compra);
+            catch (RecursoNoExisteException ex)
+            {
+                return NotFound(new { mensaje = ex.Message });
+            }
+            catch (BaseDeDatosException ex)
+            {
+                return StatusCode(500, new { mensaje = ex.Message });
+            }
         }
 
         [HttpPost]
-        public async Task<IActionResult> Registrar([FromBody] Compra compra)
+        public async Task<ActionResult<CompraResponseDto>> Registrar([FromBody] RegistrarCompraRequestDto request)
         {
-            var nuevaCompra = await _compraService.Registrar(compra);
-            return CreatedAtAction(nameof(ObtenerPorId), new { id = nuevaCompra.CompraId }, nuevaCompra);
+            try
+            {
+                var nuevaCompra = await _compraService.Registrar(request);
+                return CreatedAtAction(nameof(ObtenerPorId), new { id = nuevaCompra.CompraId }, nuevaCompra);
+            }
+            catch (RecursoNoExisteException ex)
+            {
+                return NotFound(new { mensaje = ex.Message });
+            }
+            catch (BaseDeDatosException ex)
+            {
+                return BadRequest(new { mensaje = ex.Message });
+            }
         }
     }
 }

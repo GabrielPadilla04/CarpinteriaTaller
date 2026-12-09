@@ -27,7 +27,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -84,36 +83,37 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
+                string nombreLimpio = dto.NombreEstado.Trim();
+
                 bool existe = await _context.EstadosProyecto
-                    .AnyAsync(e => e.NombreEstado.ToLower() == dto.NombreEstado.ToLower());
+                    .AnyAsync(e => e.NombreEstado.ToLower() == nombreLimpio.ToLower());
 
                 if (existe)
                 {
-                    throw new RecursoExistenteException($"Ya existe un estado con el nombre '{dto.NombreEstado}'.");
+                    throw new RecursoExistenteException($"Ya existe un estado con el nombre '{nombreLimpio}'.");
                 }
 
                 var nuevoEstado = new EstadoProyecto
                 {
-                    NombreEstado = dto.NombreEstado,
+                    NombreEstado = nombreLimpio,
                     PorcentajeProgreso = dto.PorcentajeProgreso
                 };
 
                 _context.EstadosProyecto.Add(nuevoEstado);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se creó el estado de proyecto '{dto.NombreEstado}' con {dto.PorcentajeProgreso}% de progreso",
+                    accion: $"Se creó el estado de proyecto '{nombreLimpio}' con {dto.PorcentajeProgreso}% de progreso.",
                     modulo: "EstadosProyecto"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Estado de Proyecto Creado",
-                    mensaje: $"Creaste el estado de proyecto '{dto.NombreEstado}'."
+                    mensaje: $"Creaste el estado de proyecto '{nombreLimpio}'."
                 );
 
                 return new EstadoProyectoResponse(
@@ -138,33 +138,47 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró el estado de proyecto con ID {id}.");
                 }
 
+                string nombreNuevo = dto.NombreEstado.Trim();
+
                 bool nombreOcupado = await _context.EstadosProyecto
-                    .AnyAsync(e => e.NombreEstado.ToLower() == dto.NombreEstado.ToLower() && e.EstadoId != id);
+                    .AnyAsync(e => e.NombreEstado.ToLower() == nombreNuevo.ToLower() && e.EstadoId != id);
 
                 if (nombreOcupado)
                 {
-                    throw new RecursoExistenteException($"Ya existe otro estado con el nombre '{dto.NombreEstado}'.");
+                    throw new RecursoExistenteException($"Ya existe otro estado con el nombre '{nombreNuevo}'.");
                 }
 
-                estado.NombreEstado = dto.NombreEstado;
+                string nombreAnterior = estado.NombreEstado;
+                int porcentajeAnterior = estado.PorcentajeProgreso;
+
+                var cambios = new List<string>();
+                if (!string.Equals(nombreAnterior, nombreNuevo, StringComparison.Ordinal))
+                    cambios.Add($"nombre de '{nombreAnterior}' a '{nombreNuevo}'");
+                if (porcentajeAnterior != dto.PorcentajeProgreso)
+                    cambios.Add($"progreso de {porcentajeAnterior}% a {dto.PorcentajeProgreso}%");
+
+                estado.NombreEstado = nombreNuevo;
                 estado.PorcentajeProgreso = dto.PorcentajeProgreso;
 
                 _context.EstadosProyecto.Update(estado);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                string accionBitacora = cambios.Count > 0
+                    ? $"Se actualizó el estado de proyecto '{nombreNuevo}': {string.Join("; ", cambios)}."
+                    : $"Se actualizó el estado de proyecto '{nombreNuevo}' ({dto.PorcentajeProgreso}%) sin cambios.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó el estado de proyecto ID {id} a '{dto.NombreEstado}' ({dto.PorcentajeProgreso}%)",
+                    accion: accionBitacora,
                     modulo: "EstadosProyecto"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Estado Actualizado",
-                    mensaje: $"Actualizaste el estado de proyecto a '{dto.NombreEstado}'."
+                    mensaje: $"Actualizaste el estado de proyecto a '{nombreNuevo}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -196,12 +210,11 @@ namespace TP5_Servicios_API_REST.Services
                 _context.EstadosProyecto.Remove(estado);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se eliminó el estado de proyecto '{nombreEstado}' (ID {id})",
+                    accion: $"Se eliminó el estado de proyecto '{nombreEstado}'.",
                     modulo: "EstadosProyecto"
                 );
 

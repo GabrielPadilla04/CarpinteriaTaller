@@ -1,14 +1,19 @@
 ﻿@page "/relevamiento"
 @page "/relevamiento-tecnico"
-@inject HttpClient Http
-@inject NavigationManager Navigation
-@inject ISnackbar Snackbar
-@inject AuthService AuthService
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using System.Text.Json
+@using FrontendCarpinteria.DTOs.Proyecto.Response
 @using FrontendCarpinteria.DTOs.Ambiente.Response
 @using FrontendCarpinteria.DTOs.Medicion.Request
 @using FrontendCarpinteria.DTOs.Material.Response
 @using FrontendCarpinteria.DTOs.ProyectoMaterial.Request
 @using FrontendCarpinteria.Services
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject AuthService AuthService
 
 <div class="relevamiento-container">
     <!-- Encabezado Oscuro -->
@@ -16,13 +21,18 @@
         <div class="d-flex align-center justify-space-between mb-1">
             <div class="d-flex align-center">
                 <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
-                               OnClick="VolverAlDashboard"
+                               OnClick="Volver"
                                Class="pa-0 mr-3 text-white" />
                 <MudText Typo="Typo.h5" Class="fw-bold text-white">Relevamiento Técnico</MudText>
             </div>
+
+            <MudIconButton Icon="@Icons.Material.Filled.FormatListBulleted"
+                           OnClick="IrAMedicionesCargadas"
+                           Class="text-white"
+                           title="Ver mediciones cargadas" />
         </div>
         <MudText Typo="Typo.caption" Class="text-muted-header mb-3 d-block">
-            Mediciones de Módulos y Obra
+            Mediciones de módulos por proyecto y ambiente
         </MudText>
     </div>
 
@@ -31,116 +41,336 @@
         <MudPaper Elevation="0" Class="pa-4 rounded-xl card-formulario">
             <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-3">Mediciones de Módulo</MudText>
 
-            <EditForm Model="@modelo" OnValidSubmit="GuardarMedicion">
+            <EditForm Model="@modelo" OnSubmit="GuardarMedicion">
                 <DataAnnotationsValidator />
 
-                <!-- Selección de Ambiente -->
-                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ambiente</MudText>
-                <MudSelect T="int" @bind-Value="modelo.AmbienteId" Placeholder="Seleccione ambiente..." Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3">
-                    @if (listaAmbientes != null)
+                <!-- 1. Selección de Proyecto -->
+                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Proyecto / Obra *</MudText>
+                <MudSelect T="int"
+                           Value="_proyectoSeleccionadoId"
+                           ValueChanged="OnProyectoSeleccionadoChanged"
+                           Placeholder="Seleccione proyecto..."
+                           Variant="Variant.Outlined"
+                           Margin="Margin.Dense"
+                           Class="mb-3">
+                    <MudSelectItem Value="0" Disabled="true">Seleccione proyecto...</MudSelectItem>
+                    @foreach (var proy in _proyectos)
                     {
-                        @foreach (var amb in listaAmbientes)
-                        {
-                            <MudSelectItem Value="@amb.AmbienteId">@amb.NombreAmbiente</MudSelectItem>
-                        }
+                        <MudSelectItem Value="@proy.ProyectoId">
+                            @(string.IsNullOrWhiteSpace(proy.NombreCliente)
+                                ? proy.NombreProyecto
+                                : $"{proy.NombreProyecto} ({proy.NombreCliente})")
+                        </MudSelectItem>
                     }
                 </MudSelect>
 
+                <!-- 2. Selección de Ambiente del Proyecto + Enlace/Alta Rápida -->
+                <div class="d-flex justify-space-between align-center mb-1">
+                    <MudText Typo="Typo.caption" Class="text-muted-custom">Ambiente del Proyecto *</MudText>
+                    @if (_proyectoSeleccionadoId > 0)
+                    {
+                        <button type="button"
+                                class="btn btn-link p-0 text-decoration-none"
+                                style="font-size: 11px; font-weight: 600; color: #181c24;"
+                                @onclick="AlternarNuevoAmbienteRapido">
+                            @(_mostrarNuevoAmbiente ? "Cancelar" : "+ Enlazar / Crear ambiente")
+                        </button>
+                    }
+                </div>
+
+                @if (_mostrarNuevoAmbiente && _proyectoSeleccionadoId > 0)
+                {
+                    <div class="p-3 mb-3 rounded-lg border" style="background-color: #f8f9fa;">
+                        <MudText Typo="Typo.caption" Class="fw-bold text-dark d-block mb-2">
+                            Enlazar ambiente a este proyecto
+                        </MudText>
+
+                        <div class="d-flex flex-wrap gap-1 mb-2">
+                            @foreach (var sug in AmbientesBase)
+                            {
+                                <button type="button"
+                                        class="btn btn-sm rounded-pill px-2 py-0 @(Normalizar(_nombreAmbienteRapido) == Normalizar(sug) ? "btn-dark text-white" : "btn-outline-dark bg-white")"
+                                        style="font-size: 11px;"
+                                        disabled="@_creandoAmbiente"
+                                        @onclick="@(() => _nombreAmbienteRapido = sug)">
+                                    @sug
+                                </button>
+                            }
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <MudTextField T="string"
+                                          @bind-Value="_nombreAmbienteRapido"
+                                          Placeholder="Ej. Cocina principal, Vestidor..."
+                                          Variant="Variant.Outlined"
+                                          Margin="Margin.Dense"
+                                          Class="flex-grow-1 bg-white" />
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Dark"
+                                       Size="Size.Small"
+                                       Disabled="@_creandoAmbiente"
+                                       OnClick="CrearEnlazarAmbienteRapido">
+                                @(_creandoAmbiente ? "..." : "Enlazar")
+                            </MudButton>
+                        </div>
+                    </div>
+                }
+
+                <MudSelect T="int"
+                           @bind-Value="modelo.AmbienteId"
+                           Disabled="@(_proyectoSeleccionadoId <= 0)"
+                           Placeholder="@(_proyectoSeleccionadoId <= 0 ? "Primero elegí un proyecto" : "Seleccione ambiente...")"
+                           Variant="Variant.Outlined"
+                           Margin="Margin.Dense"
+                           Class="mb-2">
+                    <MudSelectItem Value="0" Disabled="true">
+                        @(_proyectoSeleccionadoId <= 0
+                            ? "Primero elegí un proyecto..."
+                            : (AmbientesDelProyecto.Any() ? "Seleccione ambiente..." : "Sin ambientes en este proyecto (usá '+ Enlazar / Crear')"))
+                    </MudSelectItem>
+                    @foreach (var amb in AmbientesDelProyecto)
+                    {
+                        var cant = ObtenerCantidadMedicionesAmbiente(amb.AmbienteId);
+                        <MudSelectItem Value="@amb.AmbienteId">
+                            @(cant > 0 ? $"{amb.NombreAmbiente} ({cant} med.)" : amb.NombreAmbiente)
+                        </MudSelectItem>
+                    }
+                </MudSelect>
+
+                <!-- Estado y desenlace seguro del ambiente seleccionado -->
+                @if (_proyectoSeleccionadoId > 0 && modelo.AmbienteId > 0)
+                {
+                    var ambActual = AmbientesDelProyecto.FirstOrDefault(a => a.AmbienteId == modelo.AmbienteId);
+                    var cantMed = ObtenerCantidadMedicionesAmbiente(modelo.AmbienteId);
+
+                    <div class="d-flex justify-space-between align-center px-2 py-1 mb-3 rounded border"
+                         style="background-color: #f8f9fa; font-size: 11px;">
+                        @if (cantMed > 0)
+                        {
+                            <span class="text-dark fw-semibold">
+                                🔒 @cantMed medición(es) · Bloqueado para desenlazar
+                            </span>
+                        }
+                        else
+                        {
+                            <span class="text-muted">
+                                Sin mediciones cargadas
+                            </span>
+
+                            @if (!_confirmarDesenlazar)
+                            {
+                                <button type="button"
+                                        class="btn btn-link p-0 text-decoration-none text-danger fw-semibold"
+                                        style="font-size: 11px;"
+                                        disabled="@_desenlazandoAmbiente"
+                                        @onclick="@(() => _confirmarDesenlazar = true)">
+                                    Desenlazar
+                                </button>
+                            }
+                            else
+                            {
+                                <div class="d-flex align-center gap-2">
+                                    <button type="button"
+                                            class="btn btn-link p-0 text-decoration-none text-danger fw-bold"
+                                            style="font-size: 11px;"
+                                            disabled="@_desenlazandoAmbiente"
+                                            @onclick="@(() => DesenlazarAmbienteActual(ambActual?.NombreAmbiente ?? "ambiente"))">
+                                        @(_desenlazandoAmbiente ? "..." : "Confirmar")
+                                    </button>
+                                    <button type="button"
+                                            class="btn btn-link p-0 text-decoration-none text-secondary"
+                                            style="font-size: 11px;"
+                                            disabled="@_desenlazandoAmbiente"
+                                            @onclick="@(() => _confirmarDesenlazar = false)">
+                                        No
+                                    </button>
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+
                 <!-- Etiqueta del Módulo -->
-                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Etiqueta del Módulo</MudText>
-                <MudTextField @bind-Value="modelo.EtiquetaModulo" Placeholder="Ej. Bajo mesada, Alacena, Vestidor" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Etiqueta del Módulo *</MudText>
+                <MudTextField T="string"
+                              @bind-Value="modelo.EtiquetaModulo"
+                              Placeholder="Ej. Bajo mesada, Alacena, Vestidor"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Class="mb-3" />
 
                 <!-- Medidas en Milímetros (Alto, Ancho, Profundidad) -->
                 <div class="d-flex gap-2">
                     <div class="flex-1">
                         <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Alto (mm)</MudText>
-                        <MudTextField @bind-Value="modelo.AltoMm" Placeholder="0" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" InputType="InputType.Number" />
+                        <MudTextField T="int"
+                                      @bind-Value="modelo.AltoMm"
+                                      Placeholder="0"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Class="mb-2"
+                                      InputType="InputType.Number" />
                     </div>
                     <div class="flex-1">
                         <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ancho (mm)</MudText>
-                        <MudTextField @bind-Value="modelo.AnchoMm" Placeholder="0" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" InputType="InputType.Number" />
+                        <MudTextField T="int"
+                                      @bind-Value="modelo.AnchoMm"
+                                      Placeholder="0"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Class="mb-2"
+                                      InputType="InputType.Number" />
                     </div>
                     <div class="flex-1">
                         <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Profundidad (mm)</MudText>
-                        <MudTextField @bind-Value="modelo.ProfundidadMm" Placeholder="0" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" InputType="InputType.Number" />
+                        <MudTextField T="int"
+                                      @bind-Value="modelo.ProfundidadMm"
+                                      Placeholder="0"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Class="mb-2"
+                                      InputType="InputType.Number" />
                     </div>
+                </div>
+
+                <div class="p-2 mb-3 rounded-lg border d-flex justify-space-between flex-wrap gap-2" style="background-color: #f8f9fa; font-size: 11px; color: #6b7280;">
+                    <span>Ref. cm: <strong style="color: #111827;">@EquivalenteCmTexto</strong></span>
+                    <span>Frente aprox.: <strong style="color: #111827;">@SuperficieM2Texto</strong></span>
                 </div>
 
                 <!-- Ubicación del Módulo -->
                 <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ubicación</MudText>
-                <MudTextField @bind-Value="modelo.UbicacionModulo" Placeholder="Ej. Pared Norte, Esquina" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+                <MudTextField T="string"
+                              @bind-Value="modelo.UbicacionModulo"
+                              Placeholder="Ej. Pared Norte, Esquina"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Class="mb-3" />
 
                 <!-- Notas / Observaciones -->
                 <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Notas / Observaciones</MudText>
-                <MudTextField @bind-Value="modelo.NotesModulo" Placeholder="Detalles técnicos adicionales..." Variant="Variant.Outlined" Lines="2" Margin="Margin.Dense" Class="mb-4" />
+                <MudTextField T="string"
+                              @bind-Value="modelo.NotesModulo"
+                              Placeholder="Detalles técnicos adicionales..."
+                              Variant="Variant.Outlined"
+                              Lines="2"
+                              Margin="Margin.Dense"
+                              Class="mb-4" />
 
-                <!-- Sección con Buscador (Autocomplete) para Materiales de la Obra -->
+                <!-- Materiales Requeridos para el Proyecto -->
                 <MudDivider Class="my-4" />
-                <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-2">Materiales Requeridos para la Obra</MudText>
+                <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-1">Materiales del Proyecto</MudText>
+                <MudText Typo="Typo.caption" Class="text-muted-custom d-block mb-2">
+                    Se vinculan al proyecto seleccionado al guardar si hay stock disponible.
+                </MudText>
 
-                <div class="d-flex gap-2 mb-3 align-center">
+                <div class="d-flex gap-2 mb-2 align-center">
                     <MudAutocomplete T="MaterialResponse"
-                                     @ValueOfSelectedMaterial
+                                     Value="_materialSeleccionado"
+                                     ValueChanged="OnMaterialSeleccionadoChanged"
                                      SearchFunc="BuscarMateriales"
-                                     ToStringFunc="@(m => m != null ? $"{m.NombreColorDiseno} ({m.MarcaProveedor})" : string.Empty)"
+                                     ToStringFunc="@FormatearMaterialConStock"
                                      Placeholder="Buscar material..."
                                      Variant="Variant.Outlined"
                                      Margin="Margin.Dense"
                                      Class="flex-grow-1"
                                      ResetValueOnEmptyText="true"
-                                     CoerceText="true" />
+                                     CoerceText="false"
+                                     MinChars="0"
+                                     OpenOnFocus="true" />
 
-                    <MudTextField @bind-Value="cantidadMaterial" Placeholder="Cant." Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 80px;" InputType="InputType.Number" />
+                    <MudTextField T="int"
+                                  @bind-Value="_cantidadMaterial"
+                                  Placeholder="Cant."
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Style="width: 80px;"
+                                  InputType="InputType.Number" />
 
-                    <MudButton Variant="Variant.Outlined" Color="Color.Dark" OnClick="AsignarMaterialAObra" Class="py-2">AGREGAR</MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Dark"
+                               Disabled="@(!PuedeAgregarMaterial)"
+                               OnClick="AsignarMaterialAProyecto"
+                               Class="py-2">
+                        AGREGAR
+                    </MudButton>
                 </div>
 
-                <!-- Listado visual de materiales asignados temporalmente -->
-                @if (materialesObraTemp.Any())
+                @if (_materialSeleccionado is not null)
+                {
+                    var disponibleRestante = ObtenerStockDisponibleRestante(_materialSeleccionado);
+                    <div class="mb-3 px-2 py-1 rounded border @(disponibleRestante > 0 ? "bg-light text-dark" : "bg-danger-subtle text-danger")"
+                         style="font-size: 11px;">
+                        @if (_materialSeleccionado.Stock <= 0)
+                        {
+                            <span>Sin stock disponible (0 unid.). No se puede enlazar.</span>
+                        }
+                        else if (disponibleRestante <= 0)
+                        {
+                            <span>Ya asignaste todo el stock disponible (@_materialSeleccionado.Stock unid.) de este material.</span>
+                        }
+                        else
+                        {
+                            <span>Stock disponible para enlazar: <strong>@disponibleRestante</strong> de @_materialSeleccionado.Stock unid.</span>
+                        }
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(_avisoStockMaterial))
+                {
+                    <div class="mb-3 px-2 py-1 rounded border text-danger"
+                         style="background-color: #fef2f2; border-color: #fecaca !important; font-size: 11px;">
+                        @_avisoStockMaterial
+                    </div>
+                }
+
+                @if (_materialesObraTemp.Any())
                 {
                     <div class="mb-4">
-                        @foreach (var item in materialesObraTemp)
+                        @foreach (var item in _materialesObraTemp)
                         {
-                            var infoMat = listaMaterialesCatalogo.FirstOrDefault(m => m.MaterialId == item.MaterialId);
+                            var infoMat = _listaMaterialesCatalogo.FirstOrDefault(m => m.MaterialId == item.MaterialId);
                             <div class="d-flex justify-space-between align-center pa-2 mb-1 bg-white rounded border">
-                                <MudText Typo="Typo.body2">@(infoMat?.NombreColorDiseno ?? "Material") - Cant: @item.Cantidad</MudText>
-                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" OnClick="() => materialesObraTemp.Remove(item)" />
+                                <MudText Typo="Typo.body2">@(infoMat?.NombreColorDiseno ?? $"Material #{item.MaterialId}") - Cant: @item.Cantidad</MudText>
+                                <MudIconButton Icon="@Icons.Material.Filled.Delete"
+                                               Size="Size.Small"
+                                               Color="Color.Error"
+                                               OnClick="@(() => QuitarMaterialTemporal(item))" />
                             </div>
                         }
                     </div>
                 }
 
+                <ValidationSummary Class="mb-3 text-danger" />
+
+                @if (!string.IsNullOrWhiteSpace(_mensajeErrorInline))
+                {
+                    <MudAlert Severity="Severity.Error"
+                              Color="Color.Error"
+                              Variant="Variant.Filled"
+                              Dense="true"
+                              Class="mb-3 rounded-lg">
+                        @_mensajeErrorInline
+                    </MudAlert>
+                }
+
                 <!-- Botón Registrar -->
-                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" FullWidth="true" Class="btn-registrar py-3 mt-2">
-                    Registrar Medición
+                <MudButton ButtonType="ButtonType.Submit"
+                           Variant="Variant.Filled"
+                           FullWidth="true"
+                           Disabled="@_guardando"
+                           Class="btn-registrar py-3 mt-2">
+                    @if (_guardando)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="text-white" />
+                    }
+                    else
+                    {
+                        <span>Registrar Medición</span>
+                    }
                 </MudButton>
             </EditForm>
         </MudPaper>
-    </div>
-
-    <!-- Barra de Navegación Inferior Centrada -->
-    <div class="bottom-nav">
-        <!-- 1. Dashboard -->
-        <div class="nav-item" @onclick="IrAHome">
-            <MudIcon Icon="@Icons.Material.Filled.Home" Size="Size.Medium" />
-        </div>
-        <!-- 2. Clientes -->
-        <div class="nav-item" @onclick="IrAClientes">
-            <MudIcon Icon="@Icons.Material.Outlined.CalendarMonth" Size="Size.Medium" />
-        </div>
-        <!-- 3. Proyectos -->
-        <div class="nav-item" @onclick="IrAProyectos">
-            <MudIcon Icon="@Icons.Material.Outlined.Assignment" Size="Size.Medium" />
-        </div>
-        <!-- 4. Relevamiento Técnico (Activo aquí) -->
-        <div class="nav-item active" @onclick="IrARelevamiento">
-            <MudIcon Icon="@Icons.Material.Filled.Receipt" Size="Size.Medium" />
-            <div class="nav-indicator"></div>
-        </div>
-        <!-- 5. Catálogo -->
-        <div class="nav-item" @onclick="IrACatalogo">
-            <MudIcon Icon="@Icons.Material.Outlined.Layers" Size="Size.Medium" />
-        </div>
     </div>
 </div>
 
@@ -150,7 +380,7 @@
         margin: 0 auto;
         background-color: #f4f6f9;
         min-height: 100vh;
-        padding-bottom: 90px;
+        padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
         box-sizing: border-box;
         font-family: inherit;
         position: relative;
@@ -158,7 +388,7 @@
 
     .header-section {
         background-color: #181c24;
-        padding: 24px 16px 20px 16px;
+        padding: calc(32px + env(safe-area-inset-top, 0px)) 16px 20px 16px;
         border-bottom-left-radius: 24px;
         border-bottom-right-radius: 24px;
     }
@@ -191,99 +421,261 @@
         font-weight: 600 !important;
         box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     }
-
-    /* Barra inferior fija y centrada */
-    .bottom-nav {
-        position: fixed;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        margin: 0 auto;
-        width: 100%;
-        max-width: 480px;
-        height: 60px;
-        background: #181c24;
-        display: flex;
-        justify-content: space-around;
-        align-items: center;
-        z-index: 1000;
-        box-sizing: border-box;
-    }
-
-    .nav-item {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        color: #9ca3af;
-        cursor: pointer;
-        position: relative;
-        padding: 8px;
-        flex: 1;
-    }
-
-        .nav-item.active {
-            color: #ffffff;
-        }
-
-    .nav-indicator {
-        position: absolute;
-        bottom: 4px;
-        width: 16px;
-        height: 2px;
-        background-color: white;
-        border-radius: 2px;
-    }
 </style>
 
 @code {
-    private List<AmbienteResponse> listaAmbientes = new();
-    private List<MaterialResponse> listaMaterialesCatalogo = new();
-    private List<AsignarMaterialProyectoRequest> materialesObraTemp = new();
+    private record AmbienteConProyecto(int AmbienteId, int ProyectoId, string NombreAmbiente);
+
+    private static readonly string[] AmbientesBase =
+    {
+        "Cocina principal",
+        "Quincho",
+        "Lavadero",
+        "Living / Comedor",
+        "Dormitorio principal",
+        "Vestidor",
+        "Baño",
+        "Escritorio / Oficina"
+    };
+
+    private List<ProyectoListadoResponse> _proyectos = new();
+    private List<AmbienteConProyecto> _todosLosAmbientes = new();
+    private List<MaterialResponse> _listaMaterialesCatalogo = new();
+    private List<AsignarMaterialProyectoRequest> _materialesObraTemp = new();
+    private Dictionary<int, int> _conteoMedicionesPorAmbiente = new();
     private CrearMedicionRequest modelo = new();
 
-    private MaterialResponse? materialSeleccionado;
-    private int cantidadMaterial = 1;
+    private string? _tokenActual;
+    private int _proyectoSeleccionadoId = 0;
+    private bool _mostrarNuevoAmbiente = false;
+    private bool _creandoAmbiente = false;
+    private bool _confirmarDesenlazar = false;
+    private bool _desenlazandoAmbiente = false;
+    private string _nombreAmbienteRapido = string.Empty;
 
-    // Propiedad vinculada al MudAutocomplete
-    private MaterialResponse? ValueOfSelectedMaterial
+    private MaterialResponse? _materialSeleccionado;
+    private int _cantidadMaterial = 1;
+    private string? _avisoStockMaterial;
+    private string? _mensajeErrorInline;
+    private bool _guardando = false;
+
+    private readonly JsonSerializerOptions _jsonOptions = new()
     {
-        get => materialSeleccionado;
-        set => materialSeleccionado = value;
+        PropertyNameCaseInsensitive = true
+    };
+
+    private IEnumerable<AmbienteConProyecto> AmbientesDelProyecto =>
+        _proyectoSeleccionadoId <= 0
+            ? Enumerable.Empty<AmbienteConProyecto>()
+            : _todosLosAmbientes.Where(a => a.ProyectoId == _proyectoSeleccionadoId);
+
+    private string EquivalenteCmTexto =>
+        $"{modelo.AltoMm / 10.0:0.#} x {modelo.AnchoMm / 10.0:0.#} x {modelo.ProfundidadMm / 10.0:0.#} cm";
+
+    private string SuperficieM2Texto
+    {
+        get
+        {
+            if (modelo.AltoMm <= 0 || modelo.AnchoMm <= 0) return "0.00 m²";
+            double m2 = (modelo.AltoMm / 1000.0) * (modelo.AnchoMm / 1000.0);
+            return $"{m2:0.00} m²";
+        }
+    }
+
+    private bool PuedeAgregarMaterial
+    {
+        get
+        {
+            if (_proyectoSeleccionadoId <= 0 || _materialSeleccionado is null || _cantidadMaterial <= 0)
+                return false;
+
+            if (_materialSeleccionado.Stock <= 0)
+                return false;
+
+            int disponibleRestante = ObtenerStockDisponibleRestante(_materialSeleccionado);
+            return _cantidadMaterial <= disponibleRestante;
+        }
     }
 
     protected override async Task OnInitializedAsync()
     {
-        await CargarAmbientes();
-        await CargarMaterialesCatalogo();
+        _tokenActual = await AuthService.ObtenerTokenAsync();
+        if (string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
+        await Task.WhenAll(
+            CargarProyectos(),
+            CargarAmbientes(),
+            CargarMaterialesCatalogo(),
+            CargarConteoMedicionesPorAmbiente());
+    }
+
+    private int ObtenerCantidadMedicionesAmbiente(int ambienteId) =>
+        _conteoMedicionesPorAmbiente.TryGetValue(ambienteId, out int cant) ? cant : 0;
+
+    private int ObtenerCantidadEnTemp(int materialId) =>
+        _materialesObraTemp.Where(x => x.MaterialId == materialId).Sum(x => x.Cantidad);
+
+    private int ObtenerStockDisponibleRestante(MaterialResponse material)
+    {
+        int enTemp = ObtenerCantidadEnTemp(material.MaterialId);
+        return Math.Max(0, material.Stock - enTemp);
+    }
+
+    private static string FormatearMaterialConStock(MaterialResponse? m)
+    {
+        if (m is null) return string.Empty;
+        string estadoStock = m.Stock > 0 ? $"Stock: {m.Stock}" : "Sin stock";
+        return $"{m.NombreColorDiseno} ({m.MarcaProveedor}) - {estadoStock}";
+    }
+
+    private void OnMaterialSeleccionadoChanged(MaterialResponse? material)
+    {
+        _materialSeleccionado = material;
+        _avisoStockMaterial = null;
+        _mensajeErrorInline = null;
+
+        if (material is null) return;
+
+        if (material.Stock <= 0)
+        {
+            _avisoStockMaterial = $"El material '{material.NombreColorDiseno}' no tiene stock disponible.";
+        }
+        else
+        {
+            int restante = ObtenerStockDisponibleRestante(material);
+            if (restante <= 0)
+            {
+                _avisoStockMaterial = $"Ya alcanzaste el stock máximo disponible ({material.Stock}) para '{material.NombreColorDiseno}'.";
+            }
+            else if (_cantidadMaterial > restante)
+            {
+                _cantidadMaterial = restante;
+            }
+        }
+    }
+
+    private void QuitarMaterialTemporal(AsignarMaterialProyectoRequest item)
+    {
+        _materialesObraTemp.Remove(item);
+        _avisoStockMaterial = null;
+        _mensajeErrorInline = null;
+    }
+
+    private static string Formatear(string texto) =>
+        string.Join(" ", (texto ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static string Normalizar(string texto) =>
+        Formatear(texto).ToLowerInvariant();
+
+    private HttpRequestMessage CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (!string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenActual);
+        }
+        return request;
+    }
+
+    private async Task<bool> ManejarNoAutorizadoAsync(HttpStatusCode statusCode)
+    {
+        if (statusCode != HttpStatusCode.Unauthorized)
+            return false;
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+        return true;
+    }
+
+    private async Task CargarConteoMedicionesPorAmbiente()
+    {
+        try
+        {
+            var response = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/mediciones"));
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+            if (!response.IsSuccessStatusCode) return;
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var conteo = new Dictionary<int, int>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int ambId = LeerInt(item, "ambienteId");
+                if (ambId > 0)
+                {
+                    conteo[ambId] = conteo.TryGetValue(ambId, out int actual) ? actual + 1 : 1;
+                }
+            }
+
+            _conteoMedicionesPorAmbiente = conteo;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al cargar conteo de mediciones: {ex.Message}");
+        }
+    }
+
+    private async Task CargarProyectos()
+    {
+        try
+        {
+            var response = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/proyectos?page=1&pageSize=200"));
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+            if (!response.IsSuccessStatusCode) return;
+
+            var raw = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(raw);
+            var lista = new List<ProyectoListadoResponse>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
+            {
+                var item = JsonSerializer.Deserialize<ProyectoListadoResponse>(el.GetRawText(), _jsonOptions);
+                if (item != null && item.ProyectoId > 0) lista.Add(item);
+            }
+
+            _proyectos = lista;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al cargar proyectos: {ex.Message}");
+        }
     }
 
     private async Task CargarAmbientes()
     {
         try
         {
-            var token = await AuthService.ObtenerTokenAsync();
-            var request = new HttpRequestMessage(HttpMethod.Get, "api/ambientes?page=1&pageSize=100");
+            foreach (var ruta in new[] { "api/ambientes?page=1&pageSize=200", "api/ambientes" })
+            {
+                var response = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, ruta));
+                if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+                if (!response.IsSuccessStatusCode) continue;
 
-            if (!string.IsNullOrEmpty(token))
-            {
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-            }
+                var raw = await response.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(raw);
+                var lista = new List<AmbienteConProyecto>();
 
-            var response = await Http.SendAsync(request);
-            if (response.IsSuccessStatusCode)
-            {
-                listaAmbientes = await response.Content.ReadFromJsonAsync<List<AmbienteResponse>>() ?? new();
-            }
-            else
-            {
-                listaAmbientes = new();
+                foreach (var el in ExtraerArray(doc.RootElement))
+                {
+                    int id = LeerInt(el, "ambienteId", "id");
+                    int proyId = LeerInt(el, "proyectoId");
+                    string nombre = Formatear(LeerString(el, "nombreAmbiente", "nombre", "descripcion"));
+                    if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                        lista.Add(new AmbienteConProyecto(id, proyId, nombre));
+                }
+
+                _todosLosAmbientes = lista;
+                return;
             }
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Error al cargar ambientes: {ex.Message}");
-            listaAmbientes = new();
+            _todosLosAmbientes = new();
         }
     }
 
@@ -291,40 +683,193 @@
     {
         try
         {
-            var token = await AuthService.ObtenerTokenAsync();
-            var request = new HttpRequestMessage(HttpMethod.Get, "api/materiales");
+            var response = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/materiales"));
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+            if (!response.IsSuccessStatusCode) return;
 
-            if (!string.IsNullOrEmpty(token))
+            var raw = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(raw);
+            var lista = new List<MaterialResponse>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
             {
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                var item = JsonSerializer.Deserialize<MaterialResponse>(el.GetRawText(), _jsonOptions);
+                if (item != null) lista.Add(item);
             }
 
-            var response = await Http.SendAsync(request);
-            if (response.IsSuccessStatusCode)
-            {
-                listaMaterialesCatalogo = await response.Content.ReadFromJsonAsync<List<MaterialResponse>>() ?? new();
-            }
-            else
-            {
-                listaMaterialesCatalogo = new();
-            }
+            _listaMaterialesCatalogo = lista;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Error al cargar materiales: {ex.Message}");
-            listaMaterialesCatalogo = new();
         }
     }
 
-    // Método de búsqueda para el MudAutocomplete que filtra en tiempo real
-    private Task<IEnumerable<MaterialResponse>> BuscarMateriales(string value, CancellationToken token)
+    private void OnProyectoSeleccionadoChanged(int nuevoProyectoId)
     {
-        if (string.IsNullOrEmpty(value))
+        _proyectoSeleccionadoId = nuevoProyectoId;
+        _mostrarNuevoAmbiente = false;
+        _confirmarDesenlazar = false;
+        _nombreAmbienteRapido = string.Empty;
+        _mensajeErrorInline = null;
+
+        if (!AmbientesDelProyecto.Any(a => a.AmbienteId == modelo.AmbienteId))
         {
-            return Task.FromResult(listaMaterialesCatalogo.AsEnumerable());
+            modelo.AmbienteId = AmbientesDelProyecto.FirstOrDefault()?.AmbienteId ?? 0;
         }
 
-        var resultados = listaMaterialesCatalogo.Where(m =>
+        foreach (var mat in _materialesObraTemp)
+        {
+            mat.ProyectoId = _proyectoSeleccionadoId;
+        }
+    }
+
+    private void AlternarNuevoAmbienteRapido()
+    {
+        _mostrarNuevoAmbiente = !_mostrarNuevoAmbiente;
+        _confirmarDesenlazar = false;
+        _nombreAmbienteRapido = string.Empty;
+        _mensajeErrorInline = null;
+    }
+
+    private async Task CrearEnlazarAmbienteRapido()
+    {
+        if (_proyectoSeleccionadoId <= 0) return;
+
+        var limpio = Formatear(_nombreAmbienteRapido);
+        if (string.IsNullOrWhiteSpace(limpio)) return;
+
+        _mensajeErrorInline = null;
+
+        if (AmbientesDelProyecto.Any(a => Normalizar(a.NombreAmbiente) == Normalizar(limpio)))
+        {
+            var existente = AmbientesDelProyecto.First(a => Normalizar(a.NombreAmbiente) == Normalizar(limpio));
+            modelo.AmbienteId = existente.AmbienteId;
+            _mostrarNuevoAmbiente = false;
+            _confirmarDesenlazar = false;
+            return;
+        }
+
+        try
+        {
+            _creandoAmbiente = true;
+            var payload = new
+            {
+                ProyectoId = _proyectoSeleccionadoId,
+                NombreAmbiente = limpio
+            };
+
+            var request = CrearRequestConToken(HttpMethod.Post, "api/ambientes");
+            request.Content = JsonContent.Create(payload);
+            var response = await Http.SendAsync(request);
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+
+            if (response.IsSuccessStatusCode)
+            {
+                await CargarAmbientes();
+                var creado = AmbientesDelProyecto.FirstOrDefault(a => Normalizar(a.NombreAmbiente) == Normalizar(limpio));
+                if (creado is not null)
+                    modelo.AmbienteId = creado.AmbienteId;
+
+                _mostrarNuevoAmbiente = false;
+                _confirmarDesenlazar = false;
+                _nombreAmbienteRapido = string.Empty;
+            }
+            else
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                _mensajeErrorInline = string.IsNullOrWhiteSpace(err)
+                    ? "No se pudo enlazar el ambiente al proyecto."
+                    : err;
+                Console.WriteLine($"No se pudo enlazar el ambiente ({(int)response.StatusCode}): {err}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _mensajeErrorInline = "Error de conexión al enlazar el ambiente.";
+            Console.WriteLine($"Error al enlazar ambiente: {ex.Message}");
+        }
+        finally
+        {
+            _creandoAmbiente = false;
+        }
+    }
+
+    private async Task DesenlazarAmbienteActual(string nombreAmbiente)
+    {
+        if (_proyectoSeleccionadoId <= 0 || modelo.AmbienteId <= 0) return;
+
+        int ambId = modelo.AmbienteId;
+        if (ObtenerCantidadMedicionesAmbiente(ambId) > 0)
+        {
+            _confirmarDesenlazar = false;
+            return;
+        }
+
+        try
+        {
+            _desenlazandoAmbiente = true;
+            _mensajeErrorInline = null;
+
+            HttpResponseMessage? resp = null;
+            foreach (var ruta in new[]
+            {
+                $"api/proyectos/{_proyectoSeleccionadoId}/ambientes/{ambId}",
+                $"api/ambientes/{ambId}"
+            })
+            {
+                var req = CrearRequestConToken(HttpMethod.Delete, ruta);
+                var candidato = await Http.SendAsync(req);
+                if (await ManejarNoAutorizadoAsync(candidato.StatusCode)) return;
+
+                if (candidato.IsSuccessStatusCode)
+                {
+                    resp = candidato;
+                    break;
+                }
+                if (candidato.StatusCode != HttpStatusCode.NotFound &&
+                    candidato.StatusCode != HttpStatusCode.MethodNotAllowed)
+                {
+                    var err = await candidato.Content.ReadAsStringAsync();
+                    _mensajeErrorInline = string.IsNullOrWhiteSpace(err)
+                        ? $"No se pudo desenlazar el ambiente '{nombreAmbiente}' ({(int)candidato.StatusCode})."
+                        : err;
+                    Console.WriteLine(_mensajeErrorInline);
+                    return;
+                }
+            }
+
+            if (resp is null)
+            {
+                _mensajeErrorInline = "No se encontró el endpoint para desenlazar el ambiente.";
+                Console.WriteLine(_mensajeErrorInline);
+                return;
+            }
+
+            _confirmarDesenlazar = false;
+            modelo.AmbienteId = 0;
+            await CargarAmbientes();
+            modelo.AmbienteId = AmbientesDelProyecto.FirstOrDefault()?.AmbienteId ?? 0;
+        }
+        catch (Exception ex)
+        {
+            _mensajeErrorInline = "Error de conexión al desenlazar el ambiente.";
+            Console.WriteLine($"Error al desenlazar ambiente: {ex.Message}");
+        }
+        finally
+        {
+            _desenlazandoAmbiente = false;
+        }
+    }
+
+    private Task<IEnumerable<MaterialResponse>> BuscarMateriales(string value, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return Task.FromResult(_listaMaterialesCatalogo.AsEnumerable());
+        }
+
+        var resultados = _listaMaterialesCatalogo.Where(m =>
             (!string.IsNullOrEmpty(m.NombreColorDiseno) && m.NombreColorDiseno.Contains(value, StringComparison.InvariantCultureIgnoreCase)) ||
             (!string.IsNullOrEmpty(m.MarcaProveedor) && m.MarcaProveedor.Contains(value, StringComparison.InvariantCultureIgnoreCase))
         );
@@ -332,82 +877,211 @@
         return Task.FromResult(resultados);
     }
 
-    private void AsignarMaterialAObra()
+    private void AsignarMaterialAProyecto()
     {
-        if (materialSeleccionado != null && cantidadMaterial > 0)
+        _avisoStockMaterial = null;
+        _mensajeErrorInline = null;
+
+        if (_proyectoSeleccionadoId <= 0 || _materialSeleccionado == null || _cantidadMaterial <= 0)
+            return;
+
+        if (_materialSeleccionado.Stock <= 0)
         {
-            int proyectoIdInferido = 1; // Ajustar según corresponda al proyecto del ambiente
+            _avisoStockMaterial = $"No se puede enlazar '{_materialSeleccionado.NombreColorDiseno}': sin stock disponible.";
+            Console.WriteLine(_avisoStockMaterial);
+            return;
+        }
 
-            materialesObraTemp.Add(new AsignarMaterialProyectoRequest
-            {
-                ProyectoId = proyectoIdInferido,
-                MaterialId = materialSeleccionado.MaterialId,
-                Cantidad = cantidadMaterial
-            });
+        int disponibleRestante = ObtenerStockDisponibleRestante(_materialSeleccionado);
+        if (_cantidadMaterial > disponibleRestante)
+        {
+            _avisoStockMaterial = $"Stock insuficiente para '{_materialSeleccionado.NombreColorDiseno}'. Disponible restante: {disponibleRestante}.";
+            Console.WriteLine(_avisoStockMaterial);
+            return;
+        }
 
-            materialSeleccionado = null;
-            cantidadMaterial = 1;
+        var existente = _materialesObraTemp.FirstOrDefault(x => x.MaterialId == _materialSeleccionado.MaterialId);
+        if (existente is not null)
+        {
+            existente.Cantidad += _cantidadMaterial;
+            existente.ProyectoId = _proyectoSeleccionadoId;
         }
         else
         {
-            Snackbar.Add("Seleccione un material válido y una cantidad mayor a 0.", Severity.Warning);
+            _materialesObraTemp.Add(new AsignarMaterialProyectoRequest
+            {
+                ProyectoId = _proyectoSeleccionadoId,
+                MaterialId = _materialSeleccionado.MaterialId,
+                Cantidad = _cantidadMaterial
+            });
         }
+
+        _materialSeleccionado = null;
+        _cantidadMaterial = 1;
     }
 
     private async Task GuardarMedicion()
     {
+        _mensajeErrorInline = null;
+
+        if (_proyectoSeleccionadoId <= 0)
+        {
+            _mensajeErrorInline = "Seleccioná un proyecto antes de registrar la medición.";
+            return;
+        }
+
         if (modelo.AmbienteId <= 0)
         {
-            Snackbar.Add("Debe seleccionar un ambiente válido.", Severity.Warning);
+            _mensajeErrorInline = "Seleccioná o enlazá un ambiente del proyecto.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(modelo.EtiquetaModulo))
+        {
+            _mensajeErrorInline = "Completá la etiqueta del módulo.";
+            return;
+        }
+
+        if (modelo.AltoMm <= 0 || modelo.AnchoMm <= 0 || modelo.ProfundidadMm <= 0)
+        {
+            _mensajeErrorInline = "Ingresá valores mayores a cero para alto, ancho y profundidad en milímetros.";
             return;
         }
 
         try
         {
-            var token = await AuthService.ObtenerTokenAsync();
+            _guardando = true;
+            _avisoStockMaterial = null;
+            int ambienteActual = modelo.AmbienteId;
 
             // 1. Guardar la Medición
-            var requestMedicion = new HttpRequestMessage(HttpMethod.Post, "api/mediciones");
-            if (!string.IsNullOrEmpty(token))
-            {
-                requestMedicion.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-            }
+            var requestMedicion = CrearRequestConToken(HttpMethod.Post, "api/mediciones");
             requestMedicion.Content = JsonContent.Create(modelo);
 
             var responseMedicion = await Http.SendAsync(requestMedicion);
+            if (await ManejarNoAutorizadoAsync(responseMedicion.StatusCode)) return;
+
             if (!responseMedicion.IsSuccessStatusCode)
             {
                 var error = await responseMedicion.Content.ReadAsStringAsync();
-                Snackbar.Add($"Error al registrar medición: {error}", Severity.Error);
+                _mensajeErrorInline = string.IsNullOrWhiteSpace(error)
+                    ? "No se pudo registrar la medición."
+                    : error;
+                Console.WriteLine($"Error al registrar medición: {error}");
                 return;
             }
 
-            // 2. Guardar los materiales acumulados en la obra
-            foreach (var matReq in materialesObraTemp)
+            // 2. Vincular materiales acumulados al proyecto seleccionado
+            var fallosMateriales = new List<string>();
+            var exitososMateriales = new List<AsignarMaterialProyectoRequest>();
+
+            foreach (var matReq in _materialesObraTemp)
             {
-                var requestMat = new HttpRequestMessage(HttpMethod.Post, "api/proyectosmateriales");
-                if (!string.IsNullOrEmpty(token))
-                {
-                    requestMat.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                }
+                matReq.ProyectoId = _proyectoSeleccionadoId;
+                var requestMat = CrearRequestConToken(HttpMethod.Post, "api/proyectos-materiales");
                 requestMat.Content = JsonContent.Create(matReq);
-                await Http.SendAsync(requestMat);
+                var responseMat = await Http.SendAsync(requestMat);
+                if (await ManejarNoAutorizadoAsync(responseMat.StatusCode)) return;
+
+                if (!responseMat.IsSuccessStatusCode)
+                {
+                    var errMat = await responseMat.Content.ReadAsStringAsync();
+                    var nombreMat = _listaMaterialesCatalogo.FirstOrDefault(m => m.MaterialId == matReq.MaterialId)?.NombreColorDiseno ?? $"Material #{matReq.MaterialId}";
+                    fallosMateriales.Add(string.IsNullOrWhiteSpace(errMat)
+                        ? $"{nombreMat} (cant. {matReq.Cantidad}): sin stock o error del servidor."
+                        : $"{nombreMat}: {errMat}");
+                    Console.WriteLine($"No se pudo vincular material ID {matReq.MaterialId} ({(int)responseMat.StatusCode}): {errMat}");
+                }
+                else
+                {
+                    exitososMateriales.Add(matReq);
+                }
             }
 
-            Snackbar.Add("¡Medición y materiales registrados con éxito!", Severity.Success);
-            modelo = new();
-            materialesObraTemp.Clear();
+            await Task.WhenAll(
+                CargarConteoMedicionesPorAmbiente(),
+                CargarMaterialesCatalogo());
+
+            modelo = new()
+            {
+                AmbienteId = AmbientesDelProyecto.Any(a => a.AmbienteId == ambienteActual) ? ambienteActual : 0
+            };
+            _materialSeleccionado = null;
+            _cantidadMaterial = 1;
+            _mostrarNuevoAmbiente = false;
+            _confirmarDesenlazar = false;
+            _nombreAmbienteRapido = string.Empty;
+
+            foreach (var ok in exitososMateriales)
+            {
+                _materialesObraTemp.Remove(ok);
+            }
+
+            if (fallosMateriales.Any())
+            {
+                _mensajeErrorInline = $"La medición se guardó, pero no se pudieron vincular algunos materiales: {string.Join(" | ", fallosMateriales)}";
+            }
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Error de conexión: {ex.Message}", Severity.Error);
+            _mensajeErrorInline = "Error de conexión al guardar la medición.";
+            Console.WriteLine($"Error de conexión: {ex.Message}");
+        }
+        finally
+        {
+            _guardando = false;
         }
     }
 
-    private void VolverAlDashboard() => Navigation.NavigateTo("/dashboard");
-    private void IrAHome() => Navigation.NavigateTo("/dashboard");
-    private void IrAClientes() => Navigation.NavigateTo("/clientes");
-    private void IrAProyectos() => Navigation.NavigateTo("/proyectos");
-    private void IrARelevamiento() => Navigation.NavigateTo("/relevamiento");
-    private void IrACatalogo() => Navigation.NavigateTo("/catalogo");
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "ambientes", "materiales", "proyectos", "mediciones" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private void IrAMedicionesCargadas()
+    {
+        if (_proyectoSeleccionadoId > 0)
+            Navigation.NavigateTo($"/mediciones-cargadas/{_proyectoSeleccionadoId}");
+        else
+            Navigation.NavigateTo("/mediciones-cargadas");
+    }
+
+    private async Task Volver()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("history.back");
+        }
+        catch
+        {
+            Navigation.NavigateTo("/dashboard");
+        }
+    }
 }

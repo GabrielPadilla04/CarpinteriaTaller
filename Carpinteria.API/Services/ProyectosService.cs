@@ -1,3 +1,4 @@
+using Carpinteria.API.DTOs.Proyecto.Request;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using TP5_Servicios_API_REST.Data;
@@ -5,7 +6,6 @@ using TP5_Servicios_API_REST.DTOs.Proyecto.Request;
 using TP5_Servicios_API_REST.DTOs.Proyecto.Response;
 using TP5_Servicios_API_REST.Excepciones;
 using TP5_Servicios_API_REST.Models;
-using Carpinteria.API.DTOs.Proyecto.Request;
 
 namespace TP5_Servicios_API_REST.Services
 {
@@ -28,7 +28,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -42,6 +41,42 @@ namespace TP5_Servicios_API_REST.Services
             throw new UnauthorizedAccessException("No se pudo obtener el ID del usuario desde el token JWT.");
         }
 
+        private async Task<string> ObtenerNombreClienteAsync(int clienteId)
+        {
+            return await _context.Clientes
+                .AsNoTracking()
+                .Where(c => c.ClienteId == clienteId)
+                .Select(c => c.NombreApellido)
+                .FirstOrDefaultAsync() ?? $"Cliente #{clienteId}";
+        }
+
+        private async Task<string> ObtenerNombreUsuarioAsync(int usuarioId)
+        {
+            return await _context.Usuarios
+                .AsNoTracking()
+                .Where(u => u.UsuarioId == usuarioId)
+                .Select(u => $"{u.Nombre} {u.Apellido}".Trim())
+                .FirstOrDefaultAsync() ?? $"Usuario #{usuarioId}";
+        }
+
+        private async Task<string> ObtenerNombreEstadoProyectoAsync(int estadoId)
+        {
+            return await _context.EstadosProyecto
+                .AsNoTracking()
+                .Where(e => e.EstadoId == estadoId)
+                .Select(e => e.NombreEstado)
+                .FirstOrDefaultAsync() ?? $"Estado #{estadoId}";
+        }
+
+        private async Task<string> ObtenerNombreEstadoTallerAsync(int estadoTallerId)
+        {
+            return await _context.EstadosTaller
+                .AsNoTracking()
+                .Where(e => e.EstadoTallerId == estadoTallerId)
+                .Select(e => e.NombreEstadoTaller)
+                .FirstOrDefaultAsync() ?? $"Estado taller #{estadoTallerId}";
+        }
+
         public async Task<List<ProyectoListadoResponse>> ObtenerTodos(int page = 1, int pageSize = 10)
         {
             try
@@ -50,15 +85,19 @@ namespace TP5_Servicios_API_REST.Services
                     .Include(p => p.Cliente)
                     .Include(p => p.Usuario)
                     .Include(p => p.EstadoProyecto)
-                    .Include(p => p.EstadoTaller) // Incluimos la relación
+                    .Include(p => p.EstadoTaller)
                     .Skip((page - 1) * pageSize)
                     .Take(pageSize)
                     .Select(p => new ProyectoListadoResponse(
                         p.ProyectoId,
                         p.NombreProyecto,
+                        p.ClienteId,
                         p.Cliente != null ? p.Cliente.NombreApellido : "Sin cliente",
+                        p.UsuarioId,
                         p.Usuario != null ? $"{p.Usuario.Nombre} {p.Usuario.Apellido}" : "Sin asignar",
+                        p.EstadoId,
                         p.EstadoProyecto != null ? p.EstadoProyecto.NombreEstado : "Sin estado",
+                        p.EstadoTallerId,
                         p.EstadoTaller != null ? p.EstadoTaller.NombreEstadoTaller : "Sin estado de taller",
                         p.FechaCreacion))
                     .ToListAsync();
@@ -109,8 +148,8 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                bool clienteExiste = await _context.Clientes.AnyAsync(c => c.ClienteId == dto.ClienteId);
-                if (!clienteExiste)
+                var cliente = await _context.Clientes.FirstOrDefaultAsync(c => c.ClienteId == dto.ClienteId);
+                if (cliente == null)
                 {
                     throw new RecursoNoExisteException($"El cliente con ID {dto.ClienteId} no existe.");
                 }
@@ -121,8 +160,8 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"El usuario responsable con ID {dto.UsuarioId} no existe.");
                 }
 
-                bool estadoExiste = await _context.EstadosProyecto.AnyAsync(e => e.EstadoId == dto.EstadoId);
-                if (!estadoExiste)
+                var estadoProyecto = await _context.EstadosProyecto.FirstOrDefaultAsync(e => e.EstadoId == dto.EstadoId);
+                if (estadoProyecto == null)
                 {
                     throw new RecursoNoExisteException($"El estado de proyecto con ID {dto.EstadoId} no existe.");
                 }
@@ -131,15 +170,16 @@ namespace TP5_Servicios_API_REST.Services
                     .FirstOrDefaultAsync(e => e.NombreEstadoTaller == "En espera");
 
                 int estadoTallerIdDefault = estadoTallerEnEspera != null ? estadoTallerEnEspera.EstadoTallerId : 1;
+                string nombreLimpio = dto.NombreProyecto.Trim();
 
                 Proyecto nuevoProyecto = new Proyecto
                 {
                     ClienteId = dto.ClienteId,
                     UsuarioId = dto.UsuarioId,
-                    NombreProyecto = dto.NombreProyecto,
+                    NombreProyecto = nombreLimpio,
                     EstadoId = dto.EstadoId,
                     EstadoTallerId = estadoTallerIdDefault,
-                    Observaciones = dto.Observaciones,
+                    Observaciones = dto.Observaciones?.Trim(),
                     FechaCreacion = DateTime.Now
                 };
 
@@ -164,22 +204,26 @@ namespace TP5_Servicios_API_REST.Services
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se creó el proyecto '{dto.NombreProyecto}' (ID {nuevoProyecto.ProyectoId})",
+                    accion: $"Se creó el proyecto '{nombreLimpio}' para el cliente '{cliente.NombreApellido}' (estado: '{estadoProyecto.NombreEstado}').",
                     modulo: "Proyectos"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Proyecto Creado",
-                    mensaje: $"Creaste el proyecto '{dto.NombreProyecto}' exitosamente."
+                    mensaje: $"Creaste el proyecto '{nombreLimpio}' exitosamente."
                 );
 
                 return new ProyectoListadoResponse(
                     nuevoProyecto.ProyectoId,
                     nuevoProyecto.NombreProyecto,
+                    nuevoProyecto.ClienteId,
                     nuevoProyecto.Cliente?.NombreApellido ?? "",
+                    nuevoProyecto.UsuarioId,
                     nuevoProyecto.Usuario != null ? $"{nuevoProyecto.Usuario.Nombre} {nuevoProyecto.Usuario.Apellido}" : "",
+                    nuevoProyecto.EstadoId,
                     nuevoProyecto.EstadoProyecto?.NombreEstado ?? "",
+                    nuevoProyecto.EstadoTallerId,
                     nuevoProyecto.EstadoTaller?.NombreEstadoTaller ?? "",
                     nuevoProyecto.FechaCreacion);
             }
@@ -221,33 +265,58 @@ namespace TP5_Servicios_API_REST.Services
                         FechaCambio = DateTime.Now
                     };
                     _context.HistorialProyectos.Add(historial);
-                    proyecto.EstadoId = dto.EstadoId;
                 }
 
-                proyecto.NombreProyecto = dto.NombreProyecto;
+                string nombreAnterior = proyecto.NombreProyecto;
+                int clienteIdAnterior = proyecto.ClienteId;
+                int usuarioIdAnterior = proyecto.UsuarioId;
+                int estadoIdAnterior = proyecto.EstadoId;
+                int estadoTallerIdAnterior = proyecto.EstadoTallerId;
+                string observacionesAnteriores = proyecto.Observaciones ?? string.Empty;
+
+                string nombreNuevo = dto.NombreProyecto.Trim();
+                string? observacionesNuevas = dto.Observaciones?.Trim();
+
+                var cambios = new List<string>();
+                if (!string.Equals(nombreAnterior, nombreNuevo, StringComparison.Ordinal))
+                    cambios.Add($"nombre de '{nombreAnterior}' a '{nombreNuevo}'");
+                if (clienteIdAnterior != dto.ClienteId)
+                    cambios.Add($"cliente de '{await ObtenerNombreClienteAsync(clienteIdAnterior)}' a '{await ObtenerNombreClienteAsync(dto.ClienteId)}'");
+                if (usuarioIdAnterior != dto.UsuarioId)
+                    cambios.Add($"responsable de '{await ObtenerNombreUsuarioAsync(usuarioIdAnterior)}' a '{await ObtenerNombreUsuarioAsync(dto.UsuarioId)}'");
+                if (estadoIdAnterior != dto.EstadoId)
+                    cambios.Add($"estado de '{await ObtenerNombreEstadoProyectoAsync(estadoIdAnterior)}' a '{await ObtenerNombreEstadoProyectoAsync(dto.EstadoId)}'");
+                if (estadoTallerIdAnterior != dto.EstadoTallerId)
+                    cambios.Add($"estado de taller de '{await ObtenerNombreEstadoTallerAsync(estadoTallerIdAnterior)}' a '{await ObtenerNombreEstadoTallerAsync(dto.EstadoTallerId)}'");
+                if (!string.Equals(observacionesAnteriores, observacionesNuevas ?? string.Empty, StringComparison.Ordinal))
+                    cambios.Add("observaciones actualizadas");
+
+                proyecto.NombreProyecto = nombreNuevo;
                 proyecto.ClienteId = dto.ClienteId;
                 proyecto.UsuarioId = dto.UsuarioId;
-
-                // CORREGIDO: Se asigna explícitamente el EstadoTallerId enviado desde el request
+                proyecto.EstadoId = dto.EstadoId;
                 proyecto.EstadoTallerId = dto.EstadoTallerId;
-
-                proyecto.Observaciones = dto.Observaciones;
+                proyecto.Observaciones = observacionesNuevas;
 
                 _context.Proyectos.Update(proyecto);
                 await _context.SaveChangesAsync();
 
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
+                string accionBitacora = cambios.Count > 0
+                    ? $"Se actualizó el proyecto '{nombreNuevo}': {string.Join("; ", cambios)}."
+                    : $"Se actualizó el proyecto '{nombreNuevo}' sin cambios en sus datos.";
+
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó el proyecto ID {id} ('{dto.NombreProyecto}')",
+                    accion: accionBitacora,
                     modulo: "Proyectos"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Proyecto Actualizado",
-                    mensaje: $"Actualizaste el proyecto '{dto.NombreProyecto}'."
+                    mensaje: $"Actualizaste el proyecto '{nombreNuevo}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -268,6 +337,7 @@ namespace TP5_Servicios_API_REST.Services
             {
                 var proyecto = await _context.Proyectos
                     .Include(p => p.Ambientes)
+                    .Include(p => p.Cliente)
                     .FirstOrDefaultAsync(p => p.ProyectoId == id);
 
                 if (proyecto == null)
@@ -276,15 +346,21 @@ namespace TP5_Servicios_API_REST.Services
                 }
 
                 string nombreProyecto = proyecto.NombreProyecto;
+                string nombreCliente = proyecto.Cliente?.NombreApellido ?? $"Cliente #{proyecto.ClienteId}";
+                int cantidadAmbientes = proyecto.Ambientes.Count;
 
                 _context.Proyectos.Remove(proyecto);
                 await _context.SaveChangesAsync();
 
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
+                string detalleAmbientes = cantidadAmbientes > 0
+                    ? $" (incluía {cantidadAmbientes} ambiente(s))"
+                    : string.Empty;
+
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se eliminó el proyecto '{nombreProyecto}' (ID {id})",
+                    accion: $"Se eliminó el proyecto '{nombreProyecto}' del cliente '{nombreCliente}'{detalleAmbientes}.",
                     modulo: "Proyectos"
                 );
 

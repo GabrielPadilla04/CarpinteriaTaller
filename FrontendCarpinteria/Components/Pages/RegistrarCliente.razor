@@ -1,99 +1,161 @@
 ﻿@page "/clientes/nuevo"
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
 @inject HttpClient Http
+@inject AuthService AuthService
 @inject NavigationManager Navigation
-@inject ISnackbar Snackbar
 @using FrontendCarpinteria.Services
 @using FrontendCarpinteria.DTOs.Cliente.Request
 @using FrontendCarpinteria.DTOs.Cliente.Response
 
-<MudContainer MaxWidth="MaxWidth.False" Class="pa-4">
-    <!-- Encabezado con botón de volver -->
-    <div class="d-flex align-center mb-4">
-        <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
-                       OnClick="Volver"
-                       Class="pa-0 mr-3" />
-        <MudText Typo="Typo.h5" Class="fw-bold">Registrar Cliente</MudText>
-    </div>
+<div class="registro-cliente-container">
+    <MudContainer MaxWidth="MaxWidth.False" Class="px-0">
+        <!-- Encabezado con botón de volver -->
+        <div class="d-flex align-center mb-4">
+            <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                           OnClick="Volver"
+                           Class="pa-0 mr-3 text-dark" />
+            <MudText Typo="Typo.h5" Class="fw-bold text-dark">Registrar Cliente</MudText>
+        </div>
 
-    <!-- Formulario de Registro -->
-    <MudPaper Elevation="0" Class="pa-4 rounded-lg" Style="border: 1px solid #e2e8f0; background-color: #ffffff;">
-        <EditForm Model="@modelo" OnValidSubmit="GuardarCliente">
-            <DataAnnotationsValidator />
+        <!-- Formulario de Registro -->
+        <MudPaper Elevation="0" Class="pa-4 rounded-xl" Style="border: 1px solid #e2e8f0; background-color: #ffffff;">
+            <EditForm Model="@modelo" OnValidSubmit="GuardarCliente">
+                <DataAnnotationsValidator />
 
-            <!-- Nombre y Apellido -->
-            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1 d-block">Nombre y Apellido</MudText>
-            <MudTextField @bind-Value="modelo.NombreApellido"
-                          Placeholder="Ingrese nombre y apellido"
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-4" />
-            <ValidationMessage For="@(() => modelo.NombreApellido)" />
+                <!-- Nombre y Apellido -->
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1 d-block">Nombre y Apellido</MudText>
+                <MudTextField @bind-Value="modelo.NombreApellido"
+                              Placeholder="Ingrese nombre y apellido"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Class="mb-4 bg-white" />
+                <ValidationMessage For="@(() => modelo.NombreApellido)" />
 
-            <!-- Dirección de la Obra / Notas -->
-            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1 d-block">Dirección de la Obra / Notas</MudText>
-            <MudTextField @bind-Value="modelo.DireccionObra"
-                          Placeholder="Descripción"
-                          Variant="Variant.Outlined"
-                          Lines="3"
-                          Margin="Margin.Dense"
-                          Class="mb-4" />
-            <ValidationMessage For="@(() => modelo.DireccionObra)" />
+                <!-- Dirección de la Obra / Notas -->
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1 d-block">Dirección de la Obra / Notas</MudText>
+                <MudTextField @bind-Value="modelo.DireccionObra"
+                              Placeholder="Descripción"
+                              Variant="Variant.Outlined"
+                              Lines="3"
+                              Margin="Margin.Dense"
+                              Class="mb-4 bg-white" />
+                <ValidationMessage For="@(() => modelo.DireccionObra)" />
 
-            <!-- Teléfono de Contacto -->
-            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1 d-block">Teléfono de Contacto</MudText>
-            <MudTextField @bind-Value="modelo.Telefono"
-                          Placeholder="+54 2954 123456"
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-4" />
-            <ValidationMessage For="@(() => modelo.Telefono)" />
+                <!-- Teléfono de Contacto -->
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-1 d-block">Teléfono de Contacto</MudText>
+                <MudTextField @bind-Value="modelo.Telefono"
+                              Placeholder="+54 2954 123456"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Class="mb-4 bg-white" />
+                <ValidationMessage For="@(() => modelo.Telefono)" />
 
-            <!-- Botón de Envío (Registrar) -->
-            <MudButton ButtonType="ButtonType.Submit"
-                       Variant="Variant.Filled"
-                       FullWidth="true"
-                       Disabled="@cargando"
-                       Style="background-color: #1e293b; color: white; border-radius: 8px;"
-                       Class="py-3 mt-4 text-transform-none">
-                @if (cargando)
-                {
-                    <MudProgressCircular Class="ms-n1" Size="Size.Small" Indeterminate="true" />
-                    <MudText Class="ms-2">Registrando...</MudText>
-                }
-                else
-                {
-                    <span>Registrar</span>
-                }
-            </MudButton>
-        </EditForm>
-    </MudPaper>
-</MudContainer>
+                <!-- Botón de Envío (Registrar) -->
+                <MudButton ButtonType="ButtonType.Submit"
+                           Variant="Variant.Filled"
+                           FullWidth="true"
+                           Disabled="@cargando"
+                           Style="background-color: #1e293b; color: white; border-radius: 12px;"
+                           Class="py-3 mt-4 text-transform-none fw-semibold">
+                    @if (cargando)
+                    {
+                        <MudProgressCircular Class="ms-n1" Size="Size.Small" Indeterminate="true" />
+                        <MudText Class="ms-2">Registrando...</MudText>
+                    }
+                    else
+                    {
+                        <span>Registrar</span>
+                    }
+                </MudButton>
+            </EditForm>
+        </MudPaper>
+    </MudContainer>
+</div>
+
+<style>
+    .registro-cliente-container {
+        max-width: 480px;
+        margin: 0 auto;
+        background-color: #f4f6f9;
+        min-height: 100vh;
+        padding: calc(32px + env(safe-area-inset-top, 0px)) 16px calc(90px + env(safe-area-inset-bottom, 0px)) 16px;
+        box-sizing: border-box;
+        font-family: inherit;
+    }
+
+    .text-dark {
+        color: #111827 !important;
+    }
+</style>
 
 @code {
     private CrearClienteRequest modelo = new();
     private bool cargando = false;
+    private string? _tokenActual;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tokenActual = await AuthService.ObtenerTokenAsync();
+        if (string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+        }
+    }
+
+    private async Task<bool> ManejarNoAutorizadoAsync(HttpStatusCode statusCode)
+    {
+        if (statusCode != HttpStatusCode.Unauthorized)
+            return false;
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+        return true;
+    }
 
     private async Task GuardarCliente()
     {
+        if (string.IsNullOrWhiteSpace(modelo.NombreApellido))
+        {
+            return;
+        }
+
         cargando = true;
         try
         {
-            var response = await Http.PostAsJsonAsync("api/clientes", modelo);
+            var token = !string.IsNullOrWhiteSpace(_tokenActual)
+                ? _tokenActual
+                : await AuthService.ObtenerTokenAsync();
+
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                Navigation.NavigateTo("/", forceLoad: true);
+                return;
+            }
+
+            var request = new HttpRequestMessage(HttpMethod.Post, "api/clientes")
+            {
+                Content = JsonContent.Create(modelo)
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var response = await Http.SendAsync(request);
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
 
             if (response.IsSuccessStatusCode)
             {
-                Snackbar.Add("¡Cliente registrado con éxito!", Severity.Success);
                 Navigation.NavigateTo("/clientes");
             }
             else
             {
                 var errorMensaje = await response.Content.ReadAsStringAsync();
-                Snackbar.Add($"Error: {errorMensaje}", Severity.Error);
+                Console.WriteLine($"Error: {errorMensaje}");
             }
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Error de conexión: {ex.Message}", Severity.Error);
+            Console.WriteLine($"Error de conexión: {ex.Message}");
         }
         finally
         {

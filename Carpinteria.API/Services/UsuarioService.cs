@@ -27,7 +27,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -41,13 +40,22 @@ namespace TP5_Servicios_API_REST.Services
             throw new UnauthorizedAccessException("No se pudo obtener el ID del usuario desde el token JWT.");
         }
 
+        private async Task<string> ObtenerNombreRolAsync(int rolesId)
+        {
+            return await _context.Roles
+                .AsNoTracking()
+                .Where(r => r.RolesId == rolesId)
+                .Select(r => r.NombreRoles)
+                .FirstOrDefaultAsync() ?? $"Rol #{rolesId}";
+        }
+
         public async Task<List<UsuarioDtoOutput>> ObtenerlosATodos(int page = 1, int pageSize = 10)
         {
             try
             {
                 return await _context.Usuarios
                     .Include(u => u.Roles)
-                    .Skip((page - 1) * pageSize) // Corregido el parámetro de paginación
+                    .Skip((page - 1) * pageSize)
                     .Take(pageSize)
                     .Select(u => new UsuarioDtoOutput(
                         u.UsuarioId,
@@ -67,19 +75,23 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                bool existeEmail = await _context.Usuarios.AnyAsync(u => u.Email.ToLower() == dto.Email.ToLower());
+                string emailLimpio = dto.Email.Trim();
+
+                bool existeEmail = await _context.Usuarios.AnyAsync(u => u.Email.ToLower() == emailLimpio.ToLower());
                 if (existeEmail)
                 {
-                    throw new RecursoExistenteException($"Ya existe un usuario con el email '{dto.Email}'.");
+                    throw new RecursoExistenteException($"Ya existe un usuario con el email '{emailLimpio}'.");
                 }
 
                 int rolesIdAsignado = dto.RolesId > 0 ? dto.RolesId : 2;
+                string nombreLimpio = dto.Nombre.Trim();
+                string apellidoLimpio = dto.Apellido.Trim();
 
                 Usuario nuevoUsuario = new Usuario
                 {
-                    Nombre = dto.Nombre,
-                    Apellido = dto.Apellido,
-                    Email = dto.Email,
+                    Nombre = nombreLimpio,
+                    Apellido = apellidoLimpio,
+                    Email = emailLimpio,
                     PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
                     RolesId = rolesIdAsignado
                 };
@@ -88,20 +100,21 @@ namespace TP5_Servicios_API_REST.Services
                 await _context.SaveChangesAsync();
 
                 await _context.Entry(nuevoUsuario).Reference(u => u.Roles!).LoadAsync();
+                string nombreCompleto = $"{nombreLimpio} {apellidoLimpio}".Trim();
+                string nombreRol = nuevoUsuario.Roles?.NombreRoles ?? await ObtenerNombreRolAsync(rolesIdAsignado);
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se creó el usuario '{dto.Nombre} {dto.Apellido}' (ID {nuevoUsuario.UsuarioId})",
+                    accion: $"Se creó el usuario '{nombreCompleto}' (email: '{emailLimpio}', rol: '{nombreRol}').",
                     modulo: "Usuarios"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Usuario Creado",
-                    mensaje: $"Creaste al usuario '{dto.Nombre} {dto.Apellido}' exitosamente."
+                    mensaje: $"Creaste al usuario '{nombreCompleto}' exitosamente."
                 );
 
                 return new UsuarioDtoOutput(
@@ -109,7 +122,7 @@ namespace TP5_Servicios_API_REST.Services
                     nuevoUsuario.Nombre,
                     nuevoUsuario.Apellido,
                     nuevoUsuario.Email,
-                    nuevoUsuario.Roles?.NombreRoles ?? "Sin rol");
+                    nombreRol);
             }
             catch (RecursoExistenteException) { throw; }
             catch (Exception ex)
@@ -122,24 +135,55 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                var usuario = await _context.Usuarios.FindAsync(id);
+                var usuario = await _context.Usuarios
+                    .Include(u => u.Roles)
+                    .FirstOrDefaultAsync(u => u.UsuarioId == id);
 
                 if (usuario == null)
                 {
                     throw new RecursoNoExisteException($"No se encontró el usuario con ID {id}.");
                 }
 
+                string emailNuevo = dto.Email.Trim();
+
                 bool emailOcupado = await _context.Usuarios
-                    .AnyAsync(u => u.Email.ToLower() == dto.Email.ToLower() && u.UsuarioId != id);
+                    .AnyAsync(u => u.Email.ToLower() == emailNuevo.ToLower() && u.UsuarioId != id);
 
                 if (emailOcupado)
                 {
-                    throw new RecursoExistenteException($"El email '{dto.Email}' ya pertenece a otro usuario.");
+                    throw new RecursoExistenteException($"El email '{emailNuevo}' ya pertenece a otro usuario.");
                 }
 
-                usuario.Nombre = dto.Nombre;
-                usuario.Apellido = dto.Apellido;
-                usuario.Email = dto.Email;
+                string nombreAnterior = usuario.Nombre;
+                string apellidoAnterior = usuario.Apellido;
+                string emailAnterior = usuario.Email;
+                int rolIdAnterior = usuario.RolesId;
+                string rolAnterior = usuario.Roles?.NombreRoles ?? await ObtenerNombreRolAsync(rolIdAnterior);
+
+                string nombreNuevo = dto.Nombre.Trim();
+                string apellidoNuevo = dto.Apellido.Trim();
+                int rolIdNuevo = dto.RolesId > 0 ? dto.RolesId : rolIdAnterior;
+
+                var cambios = new List<string>();
+                if (!string.Equals(nombreAnterior, nombreNuevo, StringComparison.Ordinal))
+                    cambios.Add($"nombre de '{nombreAnterior}' a '{nombreNuevo}'");
+                if (!string.Equals(apellidoAnterior, apellidoNuevo, StringComparison.Ordinal))
+                    cambios.Add($"apellido de '{apellidoAnterior}' a '{apellidoNuevo}'");
+                if (!string.Equals(emailAnterior, emailNuevo, StringComparison.Ordinal))
+                    cambios.Add($"email de '{emailAnterior}' a '{emailNuevo}'");
+                if (rolIdAnterior != rolIdNuevo)
+                {
+                    string rolNuevo = await ObtenerNombreRolAsync(rolIdNuevo);
+                    cambios.Add($"rol de '{rolAnterior}' a '{rolNuevo}'");
+                }
+                if (!string.IsNullOrEmpty(dto.Password))
+                {
+                    cambios.Add("contraseña actualizada");
+                }
+
+                usuario.Nombre = nombreNuevo;
+                usuario.Apellido = apellidoNuevo;
+                usuario.Email = emailNuevo;
 
                 if (!string.IsNullOrEmpty(dto.Password))
                 {
@@ -154,19 +198,23 @@ namespace TP5_Servicios_API_REST.Services
                 _context.Usuarios.Update(usuario);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+                string nombreCompletoNuevo = $"{nombreNuevo} {apellidoNuevo}".Trim();
+
+                string accionBitacora = cambios.Count > 0
+                    ? $"Se actualizó el usuario '{nombreCompletoNuevo}': {string.Join("; ", cambios)}."
+                    : $"Se actualizó el usuario '{nombreCompletoNuevo}' sin cambios en sus datos.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó la información del usuario ID {id} ('{dto.Nombre} {dto.Apellido}')",
+                    accion: accionBitacora,
                     modulo: "Usuarios"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Usuario Actualizado",
-                    mensaje: $"Actualizaste los datos del usuario '{dto.Nombre} {dto.Apellido}'."
+                    mensaje: $"Actualizaste los datos del usuario '{nombreCompletoNuevo}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -174,6 +222,45 @@ namespace TP5_Servicios_API_REST.Services
             catch (Exception ex)
             {
                 throw new BaseDeDatosException($"Error al actualizar el usuario: {ex.Message}");
+            }
+        }
+
+        public async Task DarDeBajaConValidacionAsync(int idObjetivo, string passwordActual)
+        {
+            try
+            {
+                int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                if (idObjetivo == usuarioIdActual)
+                {
+                    throw new DatosLlegaronErradosException("No podés dar de baja la cuenta que tenés activa en este momento.");
+                }
+
+                if (string.IsNullOrWhiteSpace(passwordActual))
+                {
+                    throw new DatosLlegaronErradosException("Debés ingresar tu contraseña actual para confirmar la baja.");
+                }
+
+                var adminActual = await _context.Usuarios.FindAsync(usuarioIdActual);
+                if (adminActual == null)
+                {
+                    throw new RecursoNoExisteException("No se encontró el usuario autenticado.");
+                }
+
+                bool passwordValida = BCrypt.Net.BCrypt.Verify(passwordActual, adminActual.PasswordHash);
+                if (!passwordValida)
+                {
+                    throw new DatosLlegaronErradosException("La contraseña ingresada es incorrecta.");
+                }
+
+                await DarDeBaja(idObjetivo);
+            }
+            catch (DatosLlegaronErradosException) { throw; }
+            catch (RecursoNoExisteException) { throw; }
+            catch (UnauthorizedAccessException) { throw; }
+            catch (Exception ex)
+            {
+                throw new BaseDeDatosException($"Error al validar y dar de baja el usuario: {ex.Message}");
             }
         }
 
@@ -196,17 +283,17 @@ namespace TP5_Servicios_API_REST.Services
                     throw new DatosLlegaronErradosException($"No se puede dar de baja al usuario '{usuario.Nombre} {usuario.Apellido}' porque tiene proyectos activos o visitas asignadas en la agenda.");
                 }
 
-                string nombreUsuario = $"{usuario.Nombre} {usuario.Apellido}";
+                string nombreUsuario = $"{usuario.Nombre} {usuario.Apellido}".Trim();
+                string emailUsuario = usuario.Email;
 
                 _context.Usuarios.Remove(usuario);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se dio de baja al usuario '{nombreUsuario}' (ID {id})",
+                    accion: $"Se dio de baja al usuario '{nombreUsuario}' (email: '{emailUsuario}').",
                     modulo: "Usuarios"
                 );
 
@@ -243,28 +330,32 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"El rol con ID {nuevoRolesId} no existe.");
                 }
 
+                string rolAnterior = usuario.Roles?.NombreRoles ?? await ObtenerNombreRolAsync(usuario.RolesId);
+                string nombreUsuario = $"{usuario.Nombre} {usuario.Apellido}".Trim();
+
                 usuario.RolesId = nuevoRolesId;
                 _context.Usuarios.Update(usuario);
                 await _context.SaveChangesAsync();
 
-                // Recargar el rol para obtener su nombre en la notificación y bitácora
                 await _context.Entry(usuario).Reference(u => u.Roles!).LoadAsync();
-                string nombreRol = usuario.Roles?.NombreRoles ?? nuevoRolesId.ToString();
-                string nombreUsuario = $"{usuario.Nombre} {usuario.Apellido}";
+                string nombreRolNuevo = usuario.Roles?.NombreRoles ?? await ObtenerNombreRolAsync(nuevoRolesId);
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                string accionBitacora = !string.Equals(rolAnterior, nombreRolNuevo, StringComparison.Ordinal)
+                    ? $"Se cambió el rol del usuario '{nombreUsuario}' de '{rolAnterior}' a '{nombreRolNuevo}'."
+                    : $"Se mantuvo el rol '{nombreRolNuevo}' del usuario '{nombreUsuario}'.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se asignó el rol '{nombreRol}' al usuario '{nombreUsuario}' (ID {id})",
+                    accion: accionBitacora,
                     modulo: "Usuarios"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Rol Asignado",
-                    mensaje: $"Asignaste el rol '{nombreRol}' al usuario '{nombreUsuario}'."
+                    mensaje: $"Asignaste el rol '{nombreRolNuevo}' al usuario '{nombreUsuario}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }

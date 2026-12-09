@@ -1,0 +1,1022 @@
+﻿@page "/visitasentregas"
+@using FrontendCarpinteriaWeb.Services
+@using System.Globalization
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+
+<AdminGuard>
+    <div class="p-4" style="background-color: #f4f6f9; min-height: 100vh;">
+        <!-- Encabezado -->
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-4">
+            <div>
+                <MudText Typo="Typo.h5" Class="fw-bold" Style="color: #111827;">Visitas y Entregas</MudText>
+                <MudText Typo="Typo.caption" Style="color: #6b7280;">Calendario de visitas de medición/presupuesto y entregas de proyectos finalizados</MudText>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button"
+                        class="btn btn-outline-dark d-flex align-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+                        @onclick="@(() => IrAMes(DateTime.Today.Year, DateTime.Today.Month))">
+                    <i class="bi bi-calendar-event"></i>
+                    <span class="fw-semibold small">Hoy</span>
+                </button>
+                <button type="button"
+                        class="btn btn-dark d-flex align-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+                        style="background-color: #181c24;"
+                        @onclick="@(() => AbrirModalNuevo())">
+                    <i class="bi bi-plus-lg"></i>
+                    <span class="fw-semibold small">Agendar Evento</span>
+                </button>
+            </div>
+        </div>
+
+        @if (_cargando)
+        {
+            <div class="d-flex justify-center pa-8">
+                <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+            </div>
+        }
+        else
+        {
+            <!-- Proyectos finalizados / listos pendientes de agendar entrega -->
+            @if (ProyectosListosSinEntrega.Any())
+            {
+                <MudPaper Elevation="0" Class="pa-4 mb-4" Style="background-color: #fffbeb; border-radius: 14px; border: 1px solid #fde68a;">
+                    <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-2">
+                        <div>
+                            <span class="fw-bold" style="color: #92400e;">Proyectos listos / finalizados sin fecha de entrega</span>
+                            <div class="small" style="color: #b45309;">Ya terminados en taller o listos para entregar, pero todavía sin entrega pendiente o concretada en el calendario.</div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 mt-2">
+                        @foreach (var proy in ProyectosListosSinEntrega)
+                        {
+                            <div class="d-flex align-center gap-2 bg-white border rounded-3 px-3 py-2 shadow-sm">
+                                <div>
+                                    <span class="fw-bold text-dark">@proy.Nombre</span>
+                                    <span class="text-muted small ms-1">(@proy.EstadoInfo)</span>
+                                </div>
+                                <button type="button"
+                                        class="btn btn-sm btn-dark rounded-2"
+                                        style="background-color: #181c24;"
+                                        @onclick="@(() => AbrirModalNuevo(proy.Id, TipoEntregaMueble))">
+                                    Agendar entrega
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </MudPaper>
+            }
+
+            <!-- Controles del Calendario -->
+            <MudPaper Elevation="0" Class="pa-4 mb-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                <div class="d-flex flex-wrap justify-space-between align-center gap-3 mb-3">
+                    <div class="d-flex align-center gap-2">
+                        <button type="button" class="btn btn-outline-dark btn-sm rounded-2" @onclick="MesAnterior">
+                            <i class="bi bi-chevron-left"></i> Anterior
+                        </button>
+                        <h6 class="fw-bold text-dark m-0 px-2 text-capitalize">@TituloMesActual</h6>
+                        <button type="button" class="btn btn-outline-dark btn-sm rounded-2" @onclick="MesSiguiente">
+                            Siguiente <i class="bi bi-chevron-right"></i>
+                        </button>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-3 small">
+                        <span class="d-flex align-center gap-1">
+                            <span class="badge bg-info text-dark">Visita</span> Medición / Presupuesto
+                        </span>
+                        <span class="d-flex align-center gap-1">
+                            <span class="badge bg-dark">Entrega</span> Entrega de Mueble
+                        </span>
+                        <span class="d-flex align-center gap-1">
+                            <span class="badge bg-success">✓</span> Concretada
+                        </span>
+                        <span class="d-flex align-center gap-1">
+                            <span class="badge bg-danger">✕</span> No concretada
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Grilla del Calendario -->
+                <div class="table-responsive">
+                    <table class="table table-bordered align-top mb-0" style="table-layout: fixed; min-width: 680px;">
+                        <thead class="table-light">
+                            <tr class="text-center small">
+                                <th class="py-2">Lun</th>
+                                <th class="py-2">Mar</th>
+                                <th class="py-2">Mié</th>
+                                <th class="py-2">Jue</th>
+                                <th class="py-2">Vie</th>
+                                <th class="py-2">Sáb</th>
+                                <th class="py-2">Dom</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var semana in CeldasCalendario.Chunk(7))
+                            {
+                                <tr>
+                                    @foreach (var celda in semana)
+                                    {
+                                        var eventosDia = EventosPorFecha(celda.Fecha).ToList();
+                                        var esHoy = celda.Fecha == DateOnly.FromDateTime(DateTime.Now);
+
+                                        <td class="p-1 @(celda.EsMesActual ? "bg-white" : "bg-light")"
+                                            style="height: 115px; @(esHoy ? "outline: 2px solid #181c24; outline-offset: -2px;" : "")">
+                                            <div class="d-flex justify-content-between align-center mb-1 px-1">
+                                                <span class="small fw-semibold @(celda.EsMesActual ? "text-dark" : "text-muted")">
+                                                    @celda.Fecha.Day
+                                                </span>
+                                                @if (celda.EsMesActual)
+                                                {
+                                                    <button type="button"
+                                                            class="btn btn-link btn-sm p-0 text-decoration-none text-muted"
+                                                            title="Agendar en este día"
+                                                            @onclick="@(() => AbrirModalNuevo(fechaInicial: celda.Fecha))">
+                                                        +
+                                                    </button>
+                                                }
+                                            </div>
+
+                                            <div class="d-flex flex-column gap-1" style="max-height: 82px; overflow-y: auto;">
+                                                @foreach (var ev in eventosDia)
+                                                {
+                                                    var esEntrega = EsTipoEntrega(ev.TipoEvento);
+                                                    var marcaEstado = ev.Concretada == true ? " · ✓" : ev.Concretada == false ? " · ✕" : string.Empty;
+                                                    <div class="p-1 rounded-2 small text-white"
+                                                         style="background-color: @(esEntrega ? "#181c24" : "#0284c7"); cursor: pointer; font-size: 0.75rem; line-height: 1.15;"
+                                                         title="@($"{ev.TipoEvento} - {ev.NombreProyecto} ({ev.HoraInicio:HH\\:mm}){(ev.Concretada == true ? " [Concretada]" : ev.Concretada == false ? $" [No concretada{(string.IsNullOrWhiteSpace(ev.MotivoNoConcretada) ? "" : $": {ev.MotivoNoConcretada}")}]" : "")}")"
+                                                         @onclick="@(() => AbrirModalEditar(ev))">
+                                                        <div class="fw-bold text-truncate">@ev.NombreProyecto</div>
+                                                        <div class="text-truncate" style="opacity: 0.9;">
+                                                            @(esEntrega ? "Entrega" : "Visita") · @ev.HoraInicio.ToString("HH:mm")@marcaEstado
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </MudPaper>
+
+            <!-- Listado detallado de eventos -->
+            <MudPaper Elevation="0" Class="pa-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-3">
+                    <h6 class="fw-bold text-dark m-0">Detalle de Visitas y Entregas</h6>
+                    <div class="d-flex flex-wrap gap-2">
+                        <input type="text"
+                               class="form-control form-control-sm"
+                               style="min-width: 220px;"
+                               placeholder="Filtrar por proyecto o encargado..."
+                               @bind="_textoBusqueda"
+                               @bind:event="oninput" />
+                        <select class="form-select form-select-sm" style="width: 190px;" @bind="_filtroTipo">
+                            <option value="todos">Todos los eventos</option>
+                            <option value="visita">Visitas</option>
+                            <option value="entrega">Entregas</option>
+                        </select>
+                    </div>
+                </div>
+
+                @if (!EventosFiltrados.Any())
+                {
+                    <MudText Typo="Typo.body2" Align="Align.Center" Class="py-4" Style="color: #6b7280;">
+                        No hay eventos registrados con el filtro actual.
+                    </MudText>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Horario</th>
+                                    <th>Tipo</th>
+                                    <th>Proyecto</th>
+                                    <th>Encargado</th>
+                                    <th>Resultado</th>
+                                    <th class="text-end">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var ev in EventosFiltrados)
+                                {
+                                    var esEntrega = EsTipoEntrega(ev.TipoEvento);
+                                    <tr>
+                                        <td class="fw-semibold">@ev.Fecha.ToString("dd/MM/yyyy")</td>
+                                        <td class="text-muted">@ev.HoraInicio.ToString("HH:mm") - @ev.HoraFin.ToString("HH:mm")</td>
+                                        <td>
+                                            <span class="badge @(esEntrega ? "bg-dark" : "bg-info text-dark")">@ev.TipoEvento</span>
+                                        </td>
+                                        <td class="fw-semibold text-dark">@ev.NombreProyecto</td>
+                                        <td class="text-muted">@ev.NombreEncargado</td>
+                                        <td>
+                                            @if (ev.Concretada == true)
+                                            {
+                                                <span class="badge bg-success">Concretada</span>
+                                            }
+                                            else if (ev.Concretada == false)
+                                            {
+                                                <div>
+                                                    <span class="badge bg-danger">No concretada</span>
+                                                    @if (!string.IsNullOrWhiteSpace(ev.MotivoNoConcretada))
+                                                    {
+                                                        <div class="small text-muted mt-1">@ev.MotivoNoConcretada</div>
+                                                    }
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <span class="badge bg-secondary">Pendiente</span>
+                                            }
+                                        </td>
+                                        <td class="text-end" style="white-space: nowrap;">
+                                            @if (ev.Concretada == false)
+                                            {
+                                                <button type="button"
+                                                        class="btn btn-dark btn-sm me-1"
+                                                        style="background-color: #181c24;"
+                                                        title="Crear un nuevo turno conservando este intento como historial"
+                                                        @onclick="@(() => AbrirModalReprogramar(ev))">
+                                                    Reprogramar
+                                                </button>
+                                            }
+                                            <button type="button" class="btn btn-outline-dark btn-sm me-1" @onclick="@(() => AbrirModalEditar(ev))">
+                                                Editar
+                                            </button>
+                                            <button type="button"
+                                                    class="btn btn-outline-danger btn-sm"
+                                                    disabled="@_guardando"
+                                                    @onclick="@(() => EliminarEvento(ev))">
+                                                Eliminar
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </MudPaper>
+        }
+    </div>
+
+    <MudDialog @bind-Visible="_mostrarModal" Options="@(new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true })">
+        <TitleContent>
+            <MudText Typo="Typo.h6" Class="fw-bold">
+                @(_esReprogramacion
+                    ? "Reprogramar Visita / Entrega"
+                    : _esEdicion
+                        ? "Editar Visita / Entrega"
+                        : "Nueva Visita / Entrega")
+            </MudText>
+        </TitleContent>
+        <DialogContent>
+            @if (_esReprogramacion)
+            {
+                <div class="p-2 px-3 rounded-3 mb-3 small" style="background-color: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af;">
+                    Se agendará un <strong>nuevo evento pendiente</strong> y el intento anterior quedará guardado en el historial como <em>No concretada</em>.
+                </div>
+            }
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-dark">Tipo de Evento</label>
+                <select class="form-select" @bind="_formTipoEvento">
+                    <option value="@TipoVisitaUnificada">@TipoVisitaUnificada</option>
+                    <option value="@TipoEntregaMueble">@TipoEntregaMueble</option>
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-dark">Proyecto</label>
+                <select class="form-select" @bind="_formProyectoId">
+                    <option value="0" disabled>Seleccione un proyecto...</option>
+                    @foreach (var p in _proyectos)
+                    {
+                        <option value="@p.Id">@p.Nombre (@p.EstadoInfo)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-dark">Operario / Encargado</label>
+                <select class="form-select" @bind="_formUsuarioId">
+                    <option value="0" disabled>Seleccione un encargado...</option>
+                    @foreach (var u in _usuarios)
+                    {
+                        <option value="@u.Id">@u.Nombre</option>
+                    }
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-dark">Fecha</label>
+                <input type="date" class="form-control" @bind="_formFecha" />
+            </div>
+
+            <div class="row g-2 mb-3">
+                <div class="col-6">
+                    <label class="form-label fw-semibold small text-dark">Hora Inicio</label>
+                    <input type="time"
+                           class="form-control"
+                           value="@_formHoraInicioInput.ToString("HH:mm")"
+                           @onchange="OnCambioHoraInicio" />
+                </div>
+                <div class="col-6">
+                    <label class="form-label fw-semibold small text-dark">Hora Fin</label>
+                    <input type="time"
+                           class="form-control"
+                           value="@_formHoraFinInput.ToString("HH:mm")"
+                           @onchange="OnCambioHoraFin" />
+                </div>
+            </div>
+
+            <div class="mb-2">
+                <label class="form-label fw-semibold small text-dark d-block mb-2">Resultado de la visita / entrega</label>
+                <div class="d-flex gap-2">
+                    <button type="button"
+                            class="btn btn-sm flex-fill @(_formConcretada == true ? "btn-success" : "btn-outline-secondary")"
+                            @onclick="@(() => ToggleConcretada(true))">
+                        ✓ Concretada
+                    </button>
+                    <button type="button"
+                            class="btn btn-sm flex-fill @(_formConcretada == false ? "btn-danger" : "btn-outline-secondary")"
+                            @onclick="@(() => ToggleConcretada(false))">
+                        ✕ No concretada
+                    </button>
+                </div>
+
+                @if (_formConcretada == false)
+                {
+                    <div class="mt-2">
+                        <label class="form-label small text-muted mb-1">Motivo (opcional)</label>
+                        <input type="text"
+                               class="form-control form-control-sm"
+                               placeholder="Ej: Cliente ausente, obra no terminada, reprogramar..."
+                               @bind="_formMotivo" />
+                    </div>
+                }
+            </div>
+        </DialogContent>
+        <DialogActions>
+            @if (_esEdicion && _formConcretada == false)
+            {
+                <button type="button"
+                        class="btn btn-outline-dark btn-sm px-3 rounded-2 me-auto"
+                        disabled="@_guardando"
+                        @onclick="ReprogramarDesdeModalEdicion">
+                    Reprogramar en nuevo turno
+                </button>
+            }
+            <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-2" @onclick="CerrarModal">Cancelar</button>
+            <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="GuardarEvento" disabled="@_guardando">
+                @(_esReprogramacion ? "Agendar Reprogramación" : "Guardar")
+            </button>
+        </DialogActions>
+    </MudDialog>
+</AdminGuard>
+
+@code {
+    private const string TipoVisitaUnificada = "Visita de Medición / Presupuesto";
+    private const string TipoEntregaMueble = "Entrega de Mueble";
+
+    private record CeldaCalendario(DateOnly Fecha, bool EsMesActual);
+    private record ProyectoItem(int Id, string Nombre, string EstadoInfo, bool EstaListoOFinalizado);
+    private record UsuarioItem(int Id, string Nombre);
+
+    private record EventoRow(
+        int VisitaId,
+        int ProyectoId,
+        string NombreProyecto,
+        int UsuarioId,
+        string NombreEncargado,
+        string TipoEvento,
+        DateOnly Fecha,
+        TimeOnly HoraInicio,
+        TimeOnly HoraFin,
+        bool? Concretada,
+        string? MotivoNoConcretada);
+
+    private List<EventoRow> _eventos = new();
+    private List<ProyectoItem> _proyectos = new();
+    private List<UsuarioItem> _usuarios = new();
+
+    private bool _cargando = true;
+    private bool _guardando = false;
+
+    private int _anioActual = DateTime.Now.Year;
+    private int _mesActual = DateTime.Now.Month;
+
+    private string _textoBusqueda = string.Empty;
+    private string _filtroTipo = "todos";
+
+    private bool _mostrarModal = false;
+    private bool _esEdicion = false;
+    private bool _esReprogramacion = false;
+    private int _editandoId = 0;
+
+    private string _formTipoEvento = TipoVisitaUnificada;
+    private int _formProyectoId = 0;
+    private int _formUsuarioId = 0;
+    private DateTime _formFecha = DateTime.Now.Date;
+    private DateTime _formHoraInicioInput = DateTime.Today.Add(DateTime.Now.TimeOfDay);
+    private DateTime _formHoraFinInput = DateTime.Today.Add(DateTime.Now.TimeOfDay).AddHours(1);
+    private bool? _formConcretada = null;
+    private string _formMotivo = string.Empty;
+
+    private string TituloMesActual =>
+        new DateTime(_anioActual, _mesActual, 1).ToString("MMMM yyyy", new CultureInfo("es-AR"));
+
+    private IEnumerable<ProyectoItem> ProyectosListosSinEntrega =>
+        _proyectos.Where(p =>
+            p.EstaListoOFinalizado &&
+            !_eventos.Any(e =>
+                EsTipoEntrega(e.TipoEvento) &&
+                e.Concretada != false &&
+                ((p.Id > 0 && e.ProyectoId == p.Id) ||
+                 (!string.IsNullOrWhiteSpace(p.Nombre) &&
+                  string.Equals(e.NombreProyecto?.Trim(), p.Nombre.Trim(), StringComparison.OrdinalIgnoreCase)))));
+
+    private IEnumerable<CeldaCalendario> CeldasCalendario
+    {
+        get
+        {
+            var primeroMes = new DateOnly(_anioActual, _mesActual, 1);
+            var diasEnMes = DateTime.DaysInMonth(_anioActual, _mesActual);
+
+            int offsetInicio = ((int)primeroMes.DayOfWeek + 6) % 7;
+            var fechaInicioGrilla = primeroMes.AddDays(-offsetInicio);
+
+            int totalCeldas = ((offsetInicio + diasEnMes + 6) / 7) * 7;
+            for (int i = 0; i < totalCeldas; i++)
+            {
+                var f = fechaInicioGrilla.AddDays(i);
+                yield return new CeldaCalendario(f, f.Year == _anioActual && f.Month == _mesActual);
+            }
+        }
+    }
+
+    private IEnumerable<EventoRow> EventosPorFecha(DateOnly fecha) =>
+        _eventos.Where(e => e.Fecha == fecha).OrderBy(e => e.HoraInicio);
+
+    private IEnumerable<EventoRow> EventosFiltrados =>
+        _eventos.Where(e =>
+        {
+            bool esEntrega = EsTipoEntrega(e.TipoEvento);
+            bool coincideTipo = _filtroTipo switch
+            {
+                "entrega" => esEntrega,
+                "visita" => !esEntrega,
+                _ => true
+            };
+            if (!coincideTipo) return false;
+            if (string.IsNullOrWhiteSpace(_textoBusqueda)) return true;
+
+            return (e.NombreProyecto?.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                   (e.NombreEncargado?.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                   (e.TipoEvento?.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase) ?? false);
+        }).OrderBy(e => e.Fecha).ThenBy(e => e.HoraInicio);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await AuthService.EsAdministradorAsync())
+        {
+            _cargando = false;
+            return;
+        }
+
+        await CargarProyectos();
+        await Task.WhenAll(CargarUsuarios(), CargarEventos());
+    }
+
+    private void ToggleConcretada(bool valor)
+    {
+        _formConcretada = _formConcretada == valor ? null : valor;
+        if (_formConcretada != false)
+        {
+            _formMotivo = string.Empty;
+        }
+    }
+
+    private static bool EsTipoEntrega(string? tipo) =>
+        !string.IsNullOrWhiteSpace(tipo) &&
+        tipo.Contains("entrega", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizarTipoEvento(string? tipo) =>
+        EsTipoEntrega(tipo) ? TipoEntregaMueble : TipoVisitaUnificada;
+
+    private void MesAnterior()
+    {
+        var d = new DateTime(_anioActual, _mesActual, 1).AddMonths(-1);
+        _anioActual = d.Year;
+        _mesActual = d.Month;
+    }
+
+    private void MesSiguiente()
+    {
+        var d = new DateTime(_anioActual, _mesActual, 1).AddMonths(1);
+        _anioActual = d.Year;
+        _mesActual = d.Month;
+    }
+
+    private void IrAMes(int anio, int mes)
+    {
+        _anioActual = anio;
+        _mesActual = mes;
+    }
+
+    private void OnCambioHoraInicio(ChangeEventArgs e)
+    {
+        if (TimeOnly.TryParse(e.Value?.ToString(), out var nuevaHoraInicio))
+        {
+            _formHoraInicioInput = DateTime.Today.Add(nuevaHoraInicio.ToTimeSpan());
+            if (_formHoraFinInput <= _formHoraInicioInput)
+            {
+                var finSugerido = _formHoraInicioInput.AddHours(1);
+                var topeDia = DateTime.Today.AddHours(23).AddMinutes(59);
+                _formHoraFinInput = finSugerido > topeDia ? topeDia : finSugerido;
+            }
+        }
+    }
+
+    private void OnCambioHoraFin(ChangeEventArgs e)
+    {
+        if (TimeOnly.TryParse(e.Value?.ToString(), out var nuevaHoraFin))
+        {
+            _formHoraFinInput = DateTime.Today.Add(nuevaHoraFin.ToTimeSpan());
+        }
+    }
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task CargarProyectos()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/proyectos?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<ProyectoItem>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "proyectoId", "id");
+                string nombre = LeerString(item, "nombreProyecto", "nombre");
+                string estado = LeerString(item, "nombreEstado", "estado");
+                string estadoTaller = LeerString(item, "estadoTaller", "nombreEstadoTaller");
+
+                bool listo = estado.Contains("listo", StringComparison.OrdinalIgnoreCase) ||
+                             estado.Contains("finaliz", StringComparison.OrdinalIgnoreCase) ||
+                             estadoTaller.Contains("finaliz", StringComparison.OrdinalIgnoreCase) ||
+                             estadoTaller.Contains("listo", StringComparison.OrdinalIgnoreCase);
+
+                string info = string.IsNullOrWhiteSpace(estadoTaller) ? estado : $"{estado} / {estadoTaller}";
+                if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                {
+                    lista.Add(new ProyectoItem(id, nombre, info, listo));
+                }
+            }
+
+            _proyectos = lista;
+        }
+        catch
+        {
+            _proyectos = new();
+        }
+    }
+
+    private async Task CargarUsuarios()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/usuarios?page=1&pageSize=200");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<UsuarioItem>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "usuarioId", "id");
+                string nombre = LeerString(item, "nombre");
+                string apellido = LeerString(item, "apellido");
+                string completo = $"{nombre} {apellido}".Trim();
+                if (id > 0 && !string.IsNullOrWhiteSpace(completo))
+                {
+                    lista.Add(new UsuarioItem(id, completo));
+                }
+            }
+
+            _usuarios = lista;
+        }
+        catch
+        {
+            _usuarios = new();
+        }
+    }
+
+    private async Task CargarEventos()
+    {
+        try
+        {
+            _cargando = true;
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/visitasentregas?page=1&pageSize=300");
+            var res = await Http.SendAsync(req);
+
+            if (!res.IsSuccessStatusCode)
+            {
+                var err = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudieron cargar visitas/entregas ({(int)res.StatusCode}): {err}", Severity.Error);
+                return;
+            }
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<EventoRow>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int visitaId = LeerInt(item, "visitaId", "id");
+                int proyectoId = LeerInt(item, "proyectoId");
+                string nombreProyecto = LeerString(item, "nombreProyecto", "nombre");
+                if (string.IsNullOrWhiteSpace(nombreProyecto))
+                    nombreProyecto = _proyectos.FirstOrDefault(p => p.Id == proyectoId)?.Nombre ?? $"Proyecto #{proyectoId}";
+                else if (proyectoId == 0)
+                    proyectoId = _proyectos.FirstOrDefault(p => string.Equals(p.Nombre.Trim(), nombreProyecto.Trim(), StringComparison.OrdinalIgnoreCase))?.Id ?? 0;
+
+                int usuarioId = LeerInt(item, "usuarioId");
+                string nombreEncargado = LeerString(item, "nombreEncargado");
+                if (string.IsNullOrWhiteSpace(nombreEncargado))
+                    nombreEncargado = _usuarios.FirstOrDefault(u => u.Id == usuarioId)?.Nombre ?? "Sin asignar";
+                else if (usuarioId == 0)
+                    usuarioId = _usuarios.FirstOrDefault(u => string.Equals(u.Nombre.Trim(), nombreEncargado.Trim(), StringComparison.OrdinalIgnoreCase))?.Id ?? 0;
+
+                string tipoEvento = NormalizarTipoEvento(LeerString(item, "tipoEvento"));
+                DateOnly fecha = LeerDateOnly(item, "fecha");
+                TimeOnly horaInicio = LeerTimeOnly(item, "horaInicio");
+                TimeOnly horaFin = LeerTimeOnly(item, "horaFin");
+                bool? concretada = LeerNullableBool(item, "concretada", "fueConcretada", "realizada");
+                string? motivo = LeerString(item, "motivoNoConcretada", "motivo", "observacion");
+                if (string.IsNullOrWhiteSpace(motivo)) motivo = null;
+
+                lista.Add(new EventoRow(
+                    visitaId,
+                    proyectoId,
+                    nombreProyecto,
+                    usuarioId,
+                    nombreEncargado,
+                    tipoEvento,
+                    fecha,
+                    horaInicio,
+                    horaFin,
+                    concretada,
+                    motivo));
+            }
+
+            _eventos = lista;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar visitas/entregas: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private void AbrirModalNuevo(int? proyectoIdInicial = null, string? tipoEventoInicial = null, DateOnly? fechaInicial = null)
+    {
+        _esEdicion = false;
+        _esReprogramacion = false;
+        _editandoId = 0;
+
+        _formTipoEvento = !string.IsNullOrWhiteSpace(tipoEventoInicial)
+            ? NormalizarTipoEvento(tipoEventoInicial)
+            : TipoVisitaUnificada;
+
+        _formProyectoId = proyectoIdInicial ?? _proyectos.FirstOrDefault()?.Id ?? 0;
+        _formUsuarioId = _usuarios.FirstOrDefault()?.Id ?? 0;
+
+        var ahora = DateTime.Now;
+        var fechaBase = fechaInicial ?? DateOnly.FromDateTime(ahora);
+        _formFecha = fechaBase.ToDateTime(TimeOnly.MinValue);
+
+        var inicioHoy = DateTime.Today.AddHours(ahora.Hour).AddMinutes(ahora.Minute);
+        var finSugerido = inicioHoy.AddHours(1);
+        var topeDia = DateTime.Today.AddHours(23).AddMinutes(59);
+
+        _formHoraInicioInput = inicioHoy;
+        _formHoraFinInput = finSugerido > topeDia ? topeDia : finSugerido;
+        _formConcretada = null;
+        _formMotivo = string.Empty;
+
+        _mostrarModal = true;
+    }
+
+    private void AbrirModalReprogramar(EventoRow ev)
+    {
+        _esEdicion = false;
+        _esReprogramacion = true;
+        _editandoId = 0;
+
+        _formTipoEvento = NormalizarTipoEvento(ev.TipoEvento);
+        _formProyectoId = ev.ProyectoId > 0 ? ev.ProyectoId : (_proyectos.FirstOrDefault()?.Id ?? 0);
+        _formUsuarioId = ev.UsuarioId > 0 ? ev.UsuarioId : (_usuarios.FirstOrDefault()?.Id ?? 0);
+
+        var fechaSugerida = ev.Fecha >= DateOnly.FromDateTime(DateTime.Today)
+            ? ev.Fecha.AddDays(1)
+            : DateOnly.FromDateTime(DateTime.Today.AddDays(1));
+        _formFecha = fechaSugerida.ToDateTime(TimeOnly.MinValue);
+
+        var inicioTs = ev.HoraInicio == default ? new TimeSpan(9, 0, 0) : ev.HoraInicio.ToTimeSpan();
+        var finTs = ev.HoraFin == default ? inicioTs.Add(TimeSpan.FromHours(1)) : ev.HoraFin.ToTimeSpan();
+        _formHoraInicioInput = DateTime.Today.Add(inicioTs);
+        _formHoraFinInput = DateTime.Today.Add(finTs);
+
+        _formConcretada = null;
+        _formMotivo = string.Empty;
+        _mostrarModal = true;
+    }
+
+    private void ReprogramarDesdeModalEdicion()
+    {
+        var evActual = _eventos.FirstOrDefault(e => e.VisitaId == _editandoId)
+            ?? new EventoRow(
+                _editandoId,
+                _formProyectoId,
+                string.Empty,
+                _formUsuarioId,
+                string.Empty,
+                _formTipoEvento,
+                DateOnly.FromDateTime(_formFecha),
+                TimeOnly.FromDateTime(_formHoraInicioInput),
+                TimeOnly.FromDateTime(_formHoraFinInput),
+                _formConcretada,
+                _formMotivo);
+
+        AbrirModalReprogramar(evActual);
+    }
+
+    private async Task AbrirModalEditar(EventoRow ev)
+    {
+        _esEdicion = true;
+        _esReprogramacion = false;
+        _editandoId = ev.VisitaId;
+        _formTipoEvento = NormalizarTipoEvento(ev.TipoEvento);
+        _formProyectoId = ev.ProyectoId;
+        _formUsuarioId = ev.UsuarioId;
+        _formFecha = ev.Fecha == default ? DateTime.Now.Date : ev.Fecha.ToDateTime(TimeOnly.MinValue);
+        _formHoraInicioInput = DateTime.Today.Add(ev.HoraInicio.ToTimeSpan());
+        _formHoraFinInput = DateTime.Today.Add(ev.HoraFin.ToTimeSpan());
+        _formConcretada = ev.Concretada;
+        _formMotivo = ev.MotivoNoConcretada ?? string.Empty;
+
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, $"api/visitasentregas/{ev.VisitaId}");
+            var res = await Http.SendAsync(req);
+            if (res.IsSuccessStatusCode)
+            {
+                var json = await res.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                int pId = LeerInt(root, "proyectoId");
+                int uId = LeerInt(root, "usuarioId");
+                string tipo = LeerString(root, "tipoEvento");
+                DateOnly f = LeerDateOnly(root, "fecha");
+                TimeOnly hi = LeerTimeOnly(root, "horaInicio");
+                TimeOnly hf = LeerTimeOnly(root, "horaFin");
+                bool? concApi = LeerNullableBool(root, "concretada", "fueConcretada", "realizada");
+                string motApi = LeerString(root, "motivoNoConcretada", "motivo", "observacion");
+
+                if (pId > 0) _formProyectoId = pId;
+                if (uId > 0) _formUsuarioId = uId;
+                if (!string.IsNullOrWhiteSpace(tipo)) _formTipoEvento = NormalizarTipoEvento(tipo);
+                if (f != default) _formFecha = f.ToDateTime(TimeOnly.MinValue);
+                if (hi != default) _formHoraInicioInput = DateTime.Today.Add(hi.ToTimeSpan());
+                if (hf != default) _formHoraFinInput = DateTime.Today.Add(hf.ToTimeSpan());
+
+                _formConcretada = concApi;
+                _formMotivo = concApi == false ? motApi : string.Empty;
+            }
+        }
+        catch
+        {
+            // Si falla la consulta de detalle, se conservan los datos ya cargados desde la tabla
+        }
+
+        _mostrarModal = true;
+    }
+
+    private void CerrarModal()
+    {
+        _mostrarModal = false;
+        _esReprogramacion = false;
+    }
+
+    private async Task GuardarEvento()
+    {
+        if (_guardando) return;
+
+        if (_formProyectoId <= 0 || _formUsuarioId <= 0 || string.IsNullOrWhiteSpace(_formTipoEvento))
+        {
+            Snackbar.Add("Seleccioná proyecto, encargado y tipo de evento.", Severity.Warning);
+            return;
+        }
+
+        var fechaOnly = DateOnly.FromDateTime(_formFecha);
+        var inicioOnly = TimeOnly.FromDateTime(_formHoraInicioInput);
+        var finOnly = TimeOnly.FromDateTime(_formHoraFinInput);
+
+        if (finOnly <= inicioOnly)
+        {
+            Snackbar.Add("La hora de fin debe ser posterior a la hora de inicio.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+            var motivoLimpio = _formConcretada == false && !string.IsNullOrWhiteSpace(_formMotivo)
+                ? _formMotivo.Trim()
+                : null;
+
+            var payload = new
+            {
+                ProyectoId = _formProyectoId,
+                UsuarioId = _formUsuarioId,
+                TipoEvento = NormalizarTipoEvento(_formTipoEvento),
+                Fecha = fechaOnly.ToString("yyyy-MM-dd"),
+                HoraInicio = inicioOnly.ToString("HH:mm:ss"),
+                HoraFin = finOnly.ToString("HH:mm:ss"),
+                Concretada = _formConcretada,
+                MotivoNoConcretada = motivoLimpio
+            };
+
+            HttpRequestMessage req = _esEdicion
+                ? await CrearRequestConToken(HttpMethod.Put, $"api/visitasentregas/{_editandoId}")
+                : await CrearRequestConToken(HttpMethod.Post, "api/visitasentregas");
+
+            req.Content = JsonContent.Create(payload);
+
+            var res = await Http.SendAsync(req);
+            if (res.IsSuccessStatusCode)
+            {
+                await CargarEventos();
+                Snackbar.Add(
+                    _esReprogramacion
+                        ? "Reprogramación agendada. El intento anterior quedó registrado en el historial."
+                        : _esEdicion
+                            ? "Evento actualizado."
+                            : "Evento agendado en el calendario.",
+                    Severity.Success);
+
+                _mostrarModal = false;
+                _esReprogramacion = false;
+            }
+            else
+            {
+                var err = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"Error al guardar ({(int)res.StatusCode}): {err}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al guardar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private async Task EliminarEvento(EventoRow ev)
+    {
+        if (_guardando || ev.VisitaId <= 0) return;
+
+        try
+        {
+            _guardando = true;
+            var req = await CrearRequestConToken(HttpMethod.Delete, $"api/visitasentregas/{ev.VisitaId}");
+            var res = await Http.SendAsync(req);
+
+            if (res.IsSuccessStatusCode)
+            {
+                Snackbar.Add("Evento eliminado.", Severity.Info);
+                await CargarEventos();
+            }
+            else
+            {
+                var err = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo eliminar ({(int)res.StatusCode}): {err}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al eliminar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "visitas" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return 0;
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static bool? LeerNullableBool(JsonElement el, params string[] keys)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return null;
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.True) return true;
+            if (p.Value.ValueKind == JsonValueKind.False) return false;
+        }
+        return null;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return string.Empty;
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private static DateOnly LeerDateOnly(JsonElement el, params string[] keys)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return default;
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.String &&
+                DateTime.TryParse(p.Value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+                return DateOnly.FromDateTime(dt);
+        }
+        return default;
+    }
+
+    private static TimeOnly LeerTimeOnly(JsonElement el, params string[] keys)
+    {
+        if (el.ValueKind != JsonValueKind.Object) return default;
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.String)
+            {
+                var raw = p.Value.GetString();
+                if (TimeOnly.TryParse(raw, out var t)) return t;
+                if (TimeSpan.TryParse(raw, out var ts)) return TimeOnly.FromTimeSpan(ts);
+            }
+        }
+        return default;
+    }
+}

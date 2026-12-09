@@ -18,9 +18,9 @@ namespace TP5_Servicios_API_REST.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> ObtenerTodos()
+        public async Task<IActionResult> ObtenerTodos([FromQuery] bool soloActivos = false)
         {
-            var proveedores = await _proveedorService.ObtenerTodos();
+            var proveedores = await _proveedorService.ObtenerTodos(soloActivos);
             return Ok(proveedores);
         }
 
@@ -45,13 +45,22 @@ namespace TP5_Servicios_API_REST.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> Actualizar(int id, [FromBody] Proveedor proveedor)
         {
-            if (id != proveedor.IdProveedor)
-            {
-                return BadRequest("El ID del proveedor no coincide.");
-            }
+            proveedor.IdProveedor = id;
 
             var actualizado = await _proveedorService.Actualizar(id, proveedor);
             if (!actualizado)
+            {
+                return NotFound();
+            }
+
+            return NoContent();
+        }
+
+        [HttpPatch("{id}/estado")]
+        public async Task<IActionResult> CambiarEstado(int id, [FromBody] bool estado)
+        {
+            var resultado = await _proveedorService.CambiarEstado(id, estado);
+            if (!resultado)
             {
                 return NotFound();
             }

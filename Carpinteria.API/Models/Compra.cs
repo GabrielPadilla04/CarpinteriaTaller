@@ -14,29 +14,25 @@ namespace TP5_Servicios_API_REST.Models
         [Column("proveedor_id")]
         public int ProveedorId { get; set; }
 
-        [ForeignKey("ProveedorId")]
+        [ForeignKey(nameof(ProveedorId))]
         public Proveedor? Proveedor { get; set; }
 
         [Required]
-        [Column("material_id")]
-        public int MaterialId { get; set; }
-
-        [ForeignKey("MaterialId")]
-        public Material? Material { get; set; }
+        [MaxLength(30)]
+        [Column("tipo_comprobante")]
+        public string TipoComprobante { get; set; } = "Factura A";
 
         [Required]
-        [Column("cantidad")]
-        public int Cantidad { get; set; }
-
-        [Required]
-        [Column("precio_unitario", TypeName = "decimal(18,2)")]
-        public decimal PrecioUnitario { get; set; }
+        [MaxLength(50)]
+        [Column("numero_comprobante")]
+        public string NumeroComprobante { get; set; } = string.Empty;
 
         [Column("fecha_compra")]
         public DateTime FechaCompra { get; set; } = DateTime.Now;
 
-        [MaxLength(255)]
-        [Column("observaciones")]
-        public string? Observaciones { get; set; }
+        [Column("total", TypeName = "decimal(18,2)")]
+        public decimal Total { get; set; }
+
+        public List<CompraDetalle> Detalles { get; set; } = new();
     }
 }

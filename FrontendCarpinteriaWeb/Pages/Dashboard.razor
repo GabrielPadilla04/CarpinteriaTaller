@@ -1,158 +1,525 @@
 ﻿@page "/dashboard"
-@using FrontendCarpinteriaWeb.DTOs.Cliente.Response
 @using FrontendCarpinteriaWeb.DTOs.Proyecto.Response
-@using FrontendCarpinteriaWeb.DTOs.VisitaEntrega.Response
+@using FrontendCarpinteriaWeb.Services
+@using System.Globalization
+@using System.Net.Http.Headers
+@using System.Text.Json
+@using System.Text.RegularExpressions
 @inject HttpClient Http
+@inject AuthService AuthService
 
-<div class="dashboard-container">
-    <div class="dashboard-header mb-4">
-        <h4 class="fw-bold text-dark">Inicio</h4>
-    </div>
+<AdminGuard>
+    <div class="p-4" style="background-color: #f4f6f9; min-height: 100vh;">
+        <!-- Encabezado -->
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-4">
+            <div>
+                <MudText Typo="Typo.h5" Class="fw-bold" Style="color: #111827;">Dashboard Administrativo y Analítica</MudText>
+                <MudText Typo="Typo.caption" Style="color: #6b7280;">Indicadores operativos, consumo de materiales y logística en tiempo real</MudText>
+            </div>
 
-    @if (_cargando)
-    {
-        <div class="d-flex justify-content-center my-5">
-            <MudProgressCircular Color="Color.Primary" Indeterminate="true" Size="Size.Large" />
-        </div>
-    }
-    else
-    {
-        <!-- Tarjetones de Métricas Superiores -->
-        <div class="row g-3 mb-4">
-            <div class="col-12 col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3 rounded-4">
-                    <span class="text-muted small fw-semibold">Obras Activas</span>
-                    <h2 class="fw-bold mt-2 mb-0">@_totalObrasActivas</h2>
-                </div>
-            </div>
-            <div class="col-12 col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3 rounded-4">
-                    <span class="text-muted small fw-semibold">Clientes Totales</span>
-                    <h2 class="fw-bold mt-2 mb-0">@_totalClientes</h2>
-                </div>
-            </div>
-            <div class="col-12 col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3 rounded-4">
-                    <span class="text-muted small fw-semibold">Mediciones Registradas</span>
-                    <h2 class="fw-bold mt-2 mb-0">@_totalMediciones</h2>
-                </div>
-            </div>
-            <div class="col-12 col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3 rounded-4">
-                    <span class="text-muted small fw-semibold">Visitas de Entrega</span>
-                    <h2 class="fw-bold mt-2 mb-0">@_totalVisitas</h2>
-                </div>
-            </div>
+            <button type="button"
+                    class="btn btn-outline-dark btn-sm rounded-2 d-flex align-items-center gap-2 px-3 py-2"
+                    disabled="@_cargando"
+                    @onclick="CargarDashboard">
+                <span>@(_cargando ? "Actualizando..." : "Actualizar métricas")</span>
+            </button>
         </div>
 
-        <!-- Sección de Listado de Proyectos Recientes y Accesos Rápidos -->
-        <div class="row g-4">
-            <div class="col-12 col-xl-8">
-                <div class="card border-0 shadow-sm p-4 rounded-4 h-100">
-                    <div class="d-flex justify-content-between align-items-center mb-3">
-                        <h5 class="fw-bold m-0">Proyectos Recientes</h5>
-                        <span class="text-muted small">Últimos registrados</span>
-                    </div>
-
-                    @if (_proyectos == null || !_proyectos.Any())
-                    {
-                        <p class="text-muted small">No hay proyectos cargados en el sistema.</p>
-                    }
-                    else
-                    {
-                        <div class="table-responsive">
-                            <table class="table table-hover align-middle mb-0">
-                                <thead class="table-light">
-                                    <tr>
-                                        <th>Proyecto</th>
-                                        <th>Cliente</th>
-                                        <th>Estado Taller</th>
-                                        <th>Fecha Creación</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (var p in _proyectos.Take(5))
-                                    {
-                                        <tr>
-                                            <td class="fw-semibold">@p.NombreProyecto</td>
-                                            <td class="text-muted">@p.NombreCliente</td>
-                                            <td>
-                                                <span class="badge bg-secondary">@p.EstadoTaller</span>
-                                            </td>
-                                            <td class="text-muted small">@p.FechaCreacion.ToString("dd/MM/yyyy")</td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
+        @if (_cargando)
+        {
+            <div class="d-flex justify-center my-5">
+                <MudProgressCircular Color="Color.Dark" Indeterminate="true" Size="Size.Large" />
+            </div>
+        }
+        else
+        {
+            <!-- 1. KPIs Clave -->
+            <div class="row g-3 mb-4">
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <MudPaper Elevation="0" Class="pa-4 h-100" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                        <div class="d-flex justify-space-between align-center">
+                            <span class="small fw-semibold text-muted">Obras activas</span>
+                            <span class="badge bg-light text-dark border">@_proyectos.Count total</span>
                         </div>
-                    }
+                        <div class="fs-3 fw-bold text-dark mt-2">@_obrasActivas</div>
+                        <div class="small text-muted mt-1">Proyectos vigentes en ejecución</div>
+                    </MudPaper>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <MudPaper Elevation="0" Class="pa-4 h-100" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                        <div class="d-flex justify-space-between align-center">
+                            <span class="small fw-semibold text-muted">Clientes registrados</span>
+                            <span class="badge bg-light text-dark border">Cartera</span>
+                        </div>
+                        <div class="fs-3 fw-bold text-dark mt-2">@_totalClientes</div>
+                        <div class="small text-muted mt-1">Clientes activos en el sistema</div>
+                    </MudPaper>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <MudPaper Elevation="0" Class="pa-4 h-100" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                        <div class="d-flex justify-space-between align-center">
+                            <span class="small fw-semibold text-muted">Volumen de placas consumidas</span>
+                            <span class="badge bg-dark text-white">Proyectos vigentes</span>
+                        </div>
+                        <div class="fs-3 fw-bold text-dark mt-2">@_volumenPlacasConsumidas</div>
+                        <div class="small text-muted mt-1">Unidades asignadas en obras activas</div>
+                    </MudPaper>
+                </div>
+
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <MudPaper Elevation="0" Class="pa-4 h-100" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                        <div class="d-flex justify-space-between align-center">
+                            <span class="small fw-semibold text-muted">Obras en relevamiento inicial</span>
+                            <span class="badge bg-warning text-dark">Etapa inicial</span>
+                        </div>
+                        <div class="fs-3 fw-bold text-dark mt-2">@_obrasEnRelevamientoInicial</div>
+                        <div class="small text-muted mt-1">Proyectos en relevamiento o espera inicial</div>
+                    </MudPaper>
                 </div>
             </div>
 
-            <!-- Columna Derecha con Accesos Rápidos -->
-            <div class="col-12 col-xl-4">
-                <div class="card border-0 shadow-sm p-4 rounded-4 h-100">
-                    <h5 class="fw-bold mb-3">Acciones Rápidas</h5>
-                    <div class="d-flex flex-column gap-2">
-                        <a href="/proyectos" class="btn btn-outline-dark text-start py-2 px-3 rounded-3 d-flex justify-content-between align-items-center text-decoration-none">
-                            <span class="fw-semibold small">Ver todos los Proyectos</span>
-                            <i class="bi bi-arrow-right"></i>
-                        </a>
-                        <a href="/clientes" class="btn btn-outline-dark text-start py-2 px-3 rounded-3 d-flex justify-content-between align-items-center text-decoration-none">
-                            <span class="fw-semibold small">Gestionar Clientes</span>
-                            <i class="bi bi-arrow-right"></i>
-                        </a>
-                        <a href="/mediciones" class="btn btn-outline-dark text-start py-2 px-3 rounded-3 d-flex justify-content-between align-items-center text-decoration-none">
-                            <span class="fw-semibold small">Revisar Mediciones</span>
-                            <i class="bi bi-arrow-right"></i>
-                        </a>
-                    </div>
+            <!-- 2. Gráficos Estadísticos -->
+            <div class="row g-4 mb-4">
+                <!-- Gráfico Estadístico de Consumo (Barras verticales) -->
+                <div class="col-12 col-xl-6">
+                    <MudPaper Elevation="0" Class="pa-4 h-100" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                        <div class="d-flex justify-space-between align-start mb-3">
+                            <div>
+                                <h6 class="fw-bold text-dark m-0">Consumo de Materiales en Proyectos Vigentes</h6>
+                                <span class="small text-muted">Cantidades utilizadas de los materiales con mayor demanda</span>
+                            </div>
+                            <span class="badge bg-light text-dark border">Top @_consumoMateriales.Count</span>
+                        </div>
+
+                        @if (!_consumoMateriales.Any())
+                        {
+                            <div class="text-muted small py-5 text-center">
+                                No hay consumos registrados en proyectos vigentes todavía.
+                            </div>
+                        }
+                        else
+                        {
+                            var maxConsumo = Math.Max(1, _consumoMateriales.Max(x => x.Cantidad));
+                            <div class="d-flex align-items-end justify-content-around gap-2 pt-4 pb-2 px-2 border rounded-3"
+                                 style="height: 250px; background-color: #f9fafb;">
+                                @foreach (var item in _consumoMateriales)
+                                {
+                                    var pct = (int)Math.Round((item.Cantidad / (double)maxConsumo) * 100);
+                                    var alturaPx = Math.Max(14, (int)Math.Round((item.Cantidad / (double)maxConsumo) * 155));
+                                    <div class="d-flex flex-column align-items-center flex-fill" style="max-width: 95px;" title="@($"{item.Etiqueta}: {item.Cantidad} u. ({pct}% del máximo)")">
+                                        <span class="small fw-bold text-dark mb-1">@item.Cantidad</span>
+                                        <div class="w-100 rounded-top-2"
+                                             style="@($"height: {alturaPx}px; background-color: #181c24; transition: height 0.25s ease;")"></div>
+                                        <div class="small text-muted text-truncate w-100 text-center mt-2" style="font-size: 0.75rem;">
+                                            @item.Etiqueta
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </MudPaper>
+                </div>
+
+                <!-- Gráfico de Distribución Logística (Torta / Donut) -->
+                <div class="col-12 col-xl-6">
+                    <MudPaper Elevation="0" Class="pa-4 h-100" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                        <div class="d-flex justify-space-between align-start mb-3">
+                            <div>
+                                <h6 class="fw-bold text-dark m-0">Distribución Logística de Obras</h6>
+                                <span class="small text-muted">Porcentaje de proyectos según su estado actual</span>
+                            </div>
+                            <span class="badge bg-light text-dark border">@_proyectos.Count obras</span>
+                        </div>
+
+                        @if (!_distribucionLogistica.Any())
+                        {
+                            <div class="text-muted small py-5 text-center">
+                                No hay proyectos registrados para calcular la distribución logística.
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="row g-3 align-items-center py-2">
+                                <div class="col-12 col-sm-5 d-flex justify-center">
+                                    <div class="position-relative d-flex align-center justify-center rounded-circle"
+                                         style="@($"width: 170px; height: 170px; background: {ConicGradientLogistica};")">
+                                        <div class="rounded-circle bg-white d-flex flex-column align-center justify-center shadow-sm"
+                                             style="width: 96px; height: 96px;">
+                                            <span class="fw-bold text-dark fs-5">@_proyectos.Count</span>
+                                            <span class="text-muted" style="font-size: 0.72rem;">Total obras</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="col-12 col-sm-7">
+                                    <div class="d-flex flex-column gap-2">
+                                        @foreach (var est in _distribucionLogistica)
+                                        {
+                                            <div class="d-flex justify-space-between align-center small py-1 border-bottom">
+                                                <div class="d-flex align-center gap-2">
+                                                    <span class="d-inline-block rounded-circle"
+                                                          style="@($"width: 12px; height: 12px; background-color: {est.ColorHex};")"></span>
+                                                    <span class="fw-semibold text-dark">@est.Estado</span>
+                                                </div>
+                                                <div class="text-nowrap">
+                                                    <span class="text-muted me-1">(@est.Cantidad)</span>
+                                                    <strong class="text-dark">@est.Porcentaje.ToString("0.0")%</strong>
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </MudPaper>
                 </div>
             </div>
-        </div>
-    }
-</div>
+
+            <!-- 3. Gráfico de Muebles Más Pedidos (Barras horizontales) -->
+            <MudPaper Elevation="0" Class="pa-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                <div class="d-flex justify-space-between align-start mb-3">
+                    <div>
+                        <h6 class="fw-bold text-dark m-0">Muebles Más Pedidos (Relevamiento Técnico)</h6>
+                        <span class="small text-muted">Demanda de tipos de módulos relevados en mediciones</span>
+                    </div>
+                    <span class="badge bg-light text-dark border">@_totalMediciones mediciones</span>
+                </div>
+
+                @if (!_mueblesMasPedidos.Any())
+                {
+                    <div class="text-muted small py-5 text-center">
+                        No hay módulos relevados en mediciones para mostrar el ranking.
+                    </div>
+                }
+                else
+                {
+                    var maxMueble = Math.Max(1, _mueblesMasPedidos.Max(m => m.Cantidad));
+                    <div class="d-flex flex-column gap-3 pt-1">
+                        @foreach (var m in _mueblesMasPedidos)
+                        {
+                            var anchoPct = Math.Max(6, (int)Math.Round((m.Cantidad / (double)maxMueble) * 100));
+                            <div>
+                                <div class="d-flex justify-space-between align-center small mb-1">
+                                    <span class="fw-semibold text-dark">@m.TipoMueble</span>
+                                    <span class="text-muted">
+                                        <strong class="text-dark">@m.Cantidad</strong> relevado(s) · @m.Porcentaje.ToString("0.0")%
+                                    </span>
+                                </div>
+                                <div class="w-100 rounded-2 overflow-hidden" style="height: 12px; background-color: #eef2f6;">
+                                    <div style="@($"width: {anchoPct}%; height: 100%; background-color: #181c24; border-radius: 6px;")"></div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </MudPaper>
+        }
+    </div>
+</AdminGuard>
 
 @code {
+    private record ConsumoMaterialItem(int MaterialId, string Etiqueta, int Cantidad);
+    private record DistribucionEstadoItem(string Estado, int Cantidad, double Porcentaje, string ColorHex);
+    private record MuebleRankingItem(string TipoMueble, int Cantidad, double Porcentaje);
+
+    private static readonly string[] PaletaLogistica = new[]
+    {
+        "#181c24",
+        "#2563eb",
+        "#d97706",
+        "#059669",
+        "#7c3aed",
+        "#dc2626"
+    };
+
     private bool _cargando = true;
-    private int _totalObrasActivas = 0;
+
+    // KPIs
+    private int _obrasActivas = 0;
     private int _totalClientes = 0;
+    private int _volumenPlacasConsumidas = 0;
+    private int _obrasEnRelevamientoInicial = 0;
     private int _totalMediciones = 0;
-    private int _totalVisitas = 0;
+
+    // Colecciones analíticas
     private List<ProyectoListadoResponse> _proyectos = new();
+    private List<ConsumoMaterialItem> _consumoMateriales = new();
+    private List<DistribucionEstadoItem> _distribucionLogistica = new();
+    private List<MuebleRankingItem> _mueblesMasPedidos = new();
+
+    private string ConicGradientLogistica
+    {
+        get
+        {
+            if (!_distribucionLogistica.Any())
+                return "#e5e7eb 0% 100%";
+
+            var partes = new List<string>();
+            double acumulado = 0;
+
+            foreach (var item in _distribucionLogistica)
+            {
+                double inicio = acumulado;
+                double fin = Math.Min(100.0, acumulado + item.Porcentaje);
+                partes.Add($"{item.ColorHex} {inicio.ToString("0.##", CultureInfo.InvariantCulture)}% {fin.ToString("0.##", CultureInfo.InvariantCulture)}%");
+                acumulado = fin;
+            }
+
+            if (acumulado < 100.0)
+            {
+                partes.Add($"#e5e7eb {acumulado.ToString("0.##", CultureInfo.InvariantCulture)}% 100%");
+            }
+
+            return $"conic-gradient({string.Join(", ", partes)})";
+        }
+    }
 
     protected override async Task OnInitializedAsync()
+    {
+        if (!await AuthService.EsAdministradorAsync())
+        {
+            _cargando = false;
+            return;
+        }
+
+        await CargarDashboard();
+    }
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private static bool EsEstadoFinalizado(string? estado)
+    {
+        if (string.IsNullOrWhiteSpace(estado)) return false;
+        return estado.Contains("finaliz", StringComparison.OrdinalIgnoreCase)
+            || estado.Contains("entreg", StringComparison.OrdinalIgnoreCase)
+            || estado.Contains("cancel", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool EsObraEnEtapaInicial(string? estado)
+    {
+        if (string.IsNullOrWhiteSpace(estado)) return false;
+        return estado.Contains("presupuest", StringComparison.OrdinalIgnoreCase)
+            || estado.Contains("pendiente", StringComparison.OrdinalIgnoreCase)
+            || estado.Contains("relevamiento", StringComparison.OrdinalIgnoreCase)
+            || estado.Contains("cotiz", StringComparison.OrdinalIgnoreCase)
+            || estado.Contains("espera", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizarTipoMueble(string? etiquetaRaw)
+    {
+        if (string.IsNullOrWhiteSpace(etiquetaRaw))
+            return "Módulo sin especificar";
+
+        var limpio = Regex.Replace(etiquetaRaw.Trim(), @"\s*\(copia\)\s*$", string.Empty, RegexOptions.IgnoreCase).Trim();
+        var lower = limpio.ToLowerInvariant();
+
+        if (lower.Contains("bajo mesada") || lower.Contains("bajomesada")) return "Bajo Mesada";
+        if (lower.Contains("alacena")) return "Alacena";
+        if (lower.Contains("placard") || lower.Contains("ropero") || lower.Contains("vestidor")) return "Placard / Vestidor";
+        if (lower.Contains("isla") || lower.Contains("barra")) return "Isla / Barra";
+        if (lower.Contains("escritorio") || lower.Contains("mesa")) return "Escritorio / Mesa";
+        if (lower.Contains("vanitory") || lower.Contains("baño")) return "Vanitory";
+        if (lower.Contains("cajonera")) return "Cajonera";
+        if (lower.Contains("biblioteca") || lower.Contains("estante")) return "Biblioteca / Estante";
+
+        var partes = limpio.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return partes.Length <= 3 ? limpio : string.Join(' ', partes.Take(3));
+    }
+
+    private async Task CargarDashboard()
     {
         try
         {
             _cargando = true;
 
-            var taskClientes = Http.GetFromJsonAsync<List<ClienteResponse>>("api/clientes");
-            var taskProyectos = Http.GetFromJsonAsync<List<ProyectoListadoResponse>>("api/proyectos");
-            var taskMediciones = Http.GetFromJsonAsync<List<object>>("api/mediciones");
-            var taskVisitas = Http.GetFromJsonAsync<List<VisitaEntregaListadoResponse>>("api/visitasentregas");
+            var tClientes = Http.SendAsync(await CrearRequestConToken(HttpMethod.Get, "api/clientes?page=1&pageSize=300"));
+            var tProyectos = Http.SendAsync(await CrearRequestConToken(HttpMethod.Get, "api/proyectos?page=1&pageSize=300"));
+            var tMediciones = Http.SendAsync(await CrearRequestConToken(HttpMethod.Get, "api/mediciones"));
 
-            await Task.WhenAll(taskClientes, taskProyectos, taskMediciones, taskVisitas);
+            await Task.WhenAll(tClientes, tProyectos, tMediciones);
 
-            var clientes = await taskClientes;
-            if (clientes != null) _totalClientes = clientes.Count;
+            // Clientes
+            var rClientes = await tClientes;
+            if (rClientes.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await rClientes.Content.ReadAsStringAsync());
+                _totalClientes = ExtraerArray(doc.RootElement).Count();
+            }
 
-            _proyectos = await taskProyectos ?? new();
-            _totalObrasActivas = _proyectos.Count;
+            // Proyectos + Distribución logística + KPIs de obras
+            var rProyectos = await tProyectos;
+            if (rProyectos.IsSuccessStatusCode)
+            {
+                var jsonProy = await rProyectos.Content.ReadAsStringAsync();
+                _proyectos = JsonSerializer.Deserialize<List<ProyectoListadoResponse>>(jsonProy,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
 
-            var mediciones = await taskMediciones;
-            if (mediciones != null) _totalMediciones = mediciones.Count;
+                _obrasActivas = _proyectos.Count(p => !EsEstadoFinalizado(p.EstadoTaller));
+                _obrasEnRelevamientoInicial = _proyectos.Count(p => EsObraEnEtapaInicial(p.EstadoTaller) || EsObraEnEtapaInicial(p.NombreEstado));
 
-            var visitas = await taskVisitas;
-            if (visitas != null) _totalVisitas = visitas.Count;
+                int totalProy = Math.Max(1, _proyectos.Count);
+                var gruposEstado = _proyectos
+                    .GroupBy(p => string.IsNullOrWhiteSpace(p.EstadoTaller) ? "Sin estado" : p.EstadoTaller.Trim())
+                    .OrderByDescending(g => g.Count())
+                    .ToList();
+
+                _distribucionLogistica = gruposEstado
+                    .Select((g, idx) => new DistribucionEstadoItem(
+                        g.Key,
+                        g.Count(),
+                        (g.Count() / (double)totalProy) * 100.0,
+                        PaletaLogistica[idx % PaletaLogistica.Length]))
+                    .ToList();
+            }
+
+            // Consumo de materiales en proyectos vigentes
+            await CargarConsumoMaterialesVigentes();
+
+            // Mediciones -> Muebles más pedidos
+            var rMediciones = await tMediciones;
+            if (rMediciones.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await rMediciones.Content.ReadAsStringAsync());
+                var meds = ExtraerArray(doc.RootElement).ToList();
+                _totalMediciones = meds.Count;
+
+                int totalMeds = Math.Max(1, meds.Count);
+                _mueblesMasPedidos = meds
+                    .Select(m => NormalizarTipoMueble(LeerString(m, "etiquetaModulo", "tipoModulo", "nombreModulo")))
+                    .GroupBy(tipo => tipo, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new MuebleRankingItem(
+                        g.Key,
+                        g.Count(),
+                        (g.Count() / (double)totalMeds) * 100.0))
+                    .OrderByDescending(x => x.Cantidad)
+                    .ThenBy(x => x.TipoMueble)
+                    .Take(6)
+                    .ToList();
+            }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error al cargar el dashboard: {ex.Message}");
+            Console.WriteLine($"Error al cargar dashboard: {ex.Message}");
         }
         finally
         {
             _cargando = false;
         }
+    }
+
+    private async Task CargarConsumoMaterialesVigentes()
+    {
+        try
+        {
+            var proyectosVigentes = _proyectos
+                .Where(p => !EsEstadoFinalizado(p.EstadoTaller) && p.ProyectoId > 0)
+                .Take(25)
+                .ToList();
+
+            if (!proyectosVigentes.Any())
+            {
+                _volumenPlacasConsumidas = 0;
+                _consumoMateriales = new();
+                return;
+            }
+
+            var acumuladoPorMaterial = new Dictionary<int, (string Nombre, int Cantidad)>();
+            int totalUnidades = 0;
+
+            var tareas = proyectosVigentes.Select(async proy =>
+            {
+                var req = await CrearRequestConToken(HttpMethod.Get, $"api/proyectos-materiales/proyecto/{proy.ProyectoId}");
+                var res = await Http.SendAsync(req);
+                if (!res.IsSuccessStatusCode) return Array.Empty<(int MatId, string Nombre, int Cant)>();
+
+                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+                var rows = new List<(int MatId, string Nombre, int Cant)>();
+
+                foreach (var el in ExtraerArray(doc.RootElement))
+                {
+                    int matId = LeerInt(el, "materialId", "id");
+                    string nombre = LeerString(el, "nombreMaterial", "nombreColorDiseno", "nombre");
+                    if (string.IsNullOrWhiteSpace(nombre)) nombre = $"Material #{matId}";
+                    int cant = Math.Max(0, LeerInt(el, "cantidad"));
+                    if (matId > 0 && cant > 0)
+                        rows.Add((matId, nombre, cant));
+                }
+
+                return rows.ToArray();
+            });
+
+            var resultados = await Task.WhenAll(tareas);
+
+            foreach (var grupo in resultados)
+            {
+                foreach (var r in grupo)
+                {
+                    totalUnidades += r.Cant;
+                    if (acumuladoPorMaterial.TryGetValue(r.MatId, out var actual))
+                    {
+                        acumuladoPorMaterial[r.MatId] = (actual.Nombre, actual.Cantidad + r.Cant);
+                    }
+                    else
+                    {
+                        acumuladoPorMaterial[r.MatId] = (r.Nombre, r.Cant);
+                    }
+                }
+            }
+
+            _volumenPlacasConsumidas = totalUnidades;
+            _consumoMateriales = acumuladoPorMaterial
+                .OrderByDescending(kv => kv.Value.Cantidad)
+                .Take(6)
+                .Select(kv => new ConsumoMaterialItem(kv.Key, kv.Value.Nombre, kv.Value.Cantidad))
+                .ToList();
+        }
+        catch
+        {
+            _volumenPlacasConsumidas = 0;
+            _consumoMateriales = new();
+        }
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
     }
 }

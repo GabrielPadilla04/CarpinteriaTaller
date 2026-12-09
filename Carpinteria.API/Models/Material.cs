@@ -31,6 +31,9 @@ namespace TP5_Servicios_API_REST.Models
         public string? EspesorDisponible { get; set; }
         
         [Column("imagen_url")]
-        public string? ImagenUrl { get; set; } // <--- NUEVA PROPIEDAD
+        public string? ImagenUrl { get; set; }
+
+        [Column("stock")]
+        public int Stock { get; set; }
     }
 }

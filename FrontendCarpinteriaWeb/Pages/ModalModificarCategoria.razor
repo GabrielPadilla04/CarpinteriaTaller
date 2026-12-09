@@ -1,0 +1,258 @@
+﻿@using FrontendCarpinteriaWeb.Services
+@using System.Text.Json
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6" Class="fw-bold">Editar Categoría de Material</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (_cargandoLista)
+        {
+            <div class="d-flex justify-center py-4">
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Dark" />
+            </div>
+        }
+        else if (_categorias.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="text-muted">No hay categorías registradas para editar.</MudText>
+        }
+        else
+        {
+            <MudTextField @bind-Value="_textoBusqueda"
+                          Placeholder="Buscar categoría..."
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Immediate="true"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          Class="mb-2" />
+
+            <div class="border rounded-3 mb-3" style="max-height: 210px; overflow-y: auto;">
+                @if (!CategoriasFiltradas.Any())
+                {
+                    <div class="pa-3 text-center">
+                        <MudText Typo="Typo.caption" Class="text-muted">Sin coincidencias para "@_textoBusqueda".</MudText>
+                    </div>
+                }
+                else
+                {
+                    <MudList T="int" Dense="true" SelectedValue="_categoriaSeleccionadaId" SelectedValueChanged="OnCategoriaSeleccionadaChanged">
+                        @foreach (var cat in CategoriasFiltradas)
+                        {
+                            <MudListItem T="int" Value="@cat.Id">
+                                <div class="d-flex justify-space-between align-center w-100">
+                                    <span>@cat.Nombre</span>
+                                    @if (cat.Id == _categoriaSeleccionadaId)
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Dark" />
+                                    }
+                                </div>
+                            </MudListItem>
+                        }
+                    </MudList>
+                }
+            </div>
+
+            <MudForm @ref="_form" @bind-IsValid="_isValido">
+                <MudTextField @bind-Value="_nombreEditado"
+                              Label="Nuevo nombre de la categoría"
+                              Required="true"
+                              RequiredError="El nombre es obligatorio."
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense" />
+            </MudForm>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@Cancelar">Cancelar</MudButton>
+        <MudButton Color="Color.Dark"
+                   Variant="Variant.Filled"
+                   Disabled="@(_guardando || _categorias.Count == 0 || _categoriaSeleccionadaId <= 0)"
+                   OnClick="@GuardarCambios">
+            Guardar Cambios
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] MudBlazor.IMudDialogInstance MudDialog { get; set; } = default!;
+
+    private MudForm _form = default!;
+    private bool _isValido;
+    private bool _cargandoLista = true;
+    private bool _guardando;
+
+    private List<CategoriaItem> _categorias = new();
+    private string _textoBusqueda = string.Empty;
+    private int _categoriaSeleccionadaId;
+    private string _nombreEditado = string.Empty;
+
+    private IEnumerable<CategoriaItem> CategoriasFiltradas =>
+        string.IsNullOrWhiteSpace(_textoBusqueda)
+            ? _categorias
+            : _categorias.Where(c => c.Nombre.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CargarCategorias();
+    }
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task CargarCategorias()
+    {
+        try
+        {
+            _cargandoLista = true;
+            var request = await CrearRequestConToken(HttpMethod.Get, "api/categorias-material?page=1&pageSize=100");
+            var response = await Http.SendAsync(request);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudieron cargar las categorías ({(int)response.StatusCode}): {err}", Severity.Error);
+                return;
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<CategoriaItem>();
+
+            JsonElement arrayElement = doc.RootElement;
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in new[] { "items", "data", "resultado", "categorias" })
+                {
+                    if (doc.RootElement.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    {
+                        arrayElement = found;
+                        break;
+                    }
+                }
+            }
+
+            if (arrayElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in arrayElement.EnumerateArray())
+                {
+                    int id = LeerInt(item, "categoriaId", "id", "categoriaMaterialId", "idCategoriaMaterial", "idCategoria");
+                    string nombre = LeerString(item, "nombreCategoria", "nombre", "descripcion");
+                    if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                    {
+                        lista.Add(new CategoriaItem(id, nombre));
+                    }
+                }
+            }
+
+            _categorias = lista.OrderBy(c => c.Nombre).ToList();
+            if (_categorias.Count > 0)
+            {
+                _categoriaSeleccionadaId = _categorias[0].Id;
+                _nombreEditado = _categorias[0].Nombre;
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar categorías: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _cargandoLista = false;
+        }
+    }
+
+    private void OnCategoriaSeleccionadaChanged(int nuevoId)
+    {
+        if (nuevoId <= 0) return;
+        _categoriaSeleccionadaId = nuevoId;
+        var seleccionada = _categorias.FirstOrDefault(c => c.Id == nuevoId);
+        if (seleccionada is not null)
+        {
+            _nombreEditado = seleccionada.Nombre;
+        }
+    }
+
+    private async Task GuardarCambios()
+    {
+        await _form.Validate();
+        if (!_isValido || _categoriaSeleccionadaId <= 0) return;
+
+        var nombreLimpio = _nombreEditado.Trim();
+        if (string.IsNullOrWhiteSpace(nombreLimpio))
+        {
+            Snackbar.Add("El nombre de la categoría no puede estar vacío.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+            var payload = new { NombreCategoria = nombreLimpio };
+            var request = await CrearRequestConToken(HttpMethod.Put, $"api/categorias-material/{_categoriaSeleccionadaId}");
+            request.Content = JsonContent.Create(payload);
+            var response = await Http.SendAsync(request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                Snackbar.Add("¡Categoría actualizada correctamente!", Severity.Success);
+                MudDialog.Close(DialogResult.Ok(true));
+            }
+            else
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"Error al actualizar categoría ({(int)response.StatusCode}): {err}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private void Cancelar() => MudDialog.Cancel();
+
+    private static int LeerInt(JsonElement element, params string[] keys)
+    {
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (keys.Any(k => string.Equals(k, prop.Name, StringComparison.OrdinalIgnoreCase)) &&
+                prop.Value.ValueKind == JsonValueKind.Number &&
+                prop.Value.TryGetInt32(out int val))
+            {
+                return val;
+            }
+        }
+        return 0;
+    }
+
+    private static string LeerString(JsonElement element, params string[] keys)
+    {
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (keys.Any(k => string.Equals(k, prop.Name, StringComparison.OrdinalIgnoreCase)) &&
+                prop.Value.ValueKind == JsonValueKind.String)
+            {
+                return prop.Value.GetString() ?? string.Empty;
+            }
+        }
+        return string.Empty;
+    }
+
+    private record CategoriaItem(int Id, string Nombre);
+}

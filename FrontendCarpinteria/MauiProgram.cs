@@ -23,6 +23,8 @@ namespace FrontendCarpinteria
             // Servicios de MudBlazor
             builder.Services.AddMudServices();
 
+            builder.Services.AddSingleton<MenuDrawerService>();
+
             // Interceptor de JWT y Servicio de Autenticación
             builder.Services.AddTransient<JwtTokenHandler>();
             builder.Services.AddScoped<AuthService>();

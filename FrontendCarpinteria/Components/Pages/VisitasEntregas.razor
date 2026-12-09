@@ -1,0 +1,409 @@
+﻿@page "/visitasentregas"
+@using FrontendCarpinteria.Services
+@using System.Globalization
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Text.Json
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+
+<div class="dashboard-container">
+    <div class="d-flex align-center justify-space-between mb-4">
+        <div class="d-flex align-center gap-2">
+            <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                           Class="text-dark bg-light rounded-circle shadow-sm"
+                           OnClick="Volver" />
+            <div>
+                <MudText Typo="Typo.h6" Class="fw-bold text-dark">Visitas y Entregas</MudText>
+                <MudText Typo="Typo.caption" Class="text-muted-custom">Agenda general en obra</MudText>
+            </div>
+        </div>
+
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh"
+                       Class="text-dark bg-light rounded-circle shadow-sm"
+                       Disabled="_cargando"
+                       OnClick="CargarEventos" />
+    </div>
+
+    <!-- Filtros rápidos -->
+    <div class="d-flex gap-2 mb-3">
+        <button type="button"
+                class="filter-pill @(_filtroTipo == "todos" ? "active" : "")"
+                @onclick='() => _filtroTipo = "todos"'>
+            Todos (@_eventos.Count)
+        </button>
+        <button type="button"
+                class="filter-pill @(_filtroTipo == "visita" ? "active" : "")"
+                @onclick='() => _filtroTipo = "visita"'>
+            Visitas (@_eventos.Count(e => !e.EsEntrega))
+        </button>
+        <button type="button"
+                class="filter-pill @(_filtroTipo == "entrega" ? "active" : "")"
+                @onclick='() => _filtroTipo = "entrega"'>
+            Entregas (@_eventos.Count(e => e.EsEntrega))
+        </button>
+    </div>
+
+    @if (_cargando)
+    {
+        <div class="d-flex justify-center my-5">
+            <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+        </div>
+    }
+    else if (!EventosFiltrados.Any())
+    {
+        <MudPaper Elevation="0" Class="pa-4 card-section text-center">
+            <MudText Typo="Typo.body2" Class="text-muted-custom">
+                No hay visitas o entregas para mostrar con este filtro.
+            </MudText>
+        </MudPaper>
+    }
+    else
+    {
+        <div class="d-flex flex-column gap-3">
+            @foreach (var ev in EventosFiltrados)
+            {
+                <MudPaper Elevation="0"
+                          Class="pa-3 sub-card"
+                          Style="cursor: pointer;"
+                          @onclick="@(() => AbrirDetalle(ev.VisitaId))">
+                    <div class="d-flex justify-space-between align-start gap-2 mb-2">
+                        <div class="d-flex align-center gap-2">
+                            <MudAvatar Style="@($"background-color: {(ev.EsEntrega ? "#181c24" : "#0284c7")}; color: white;")"
+                                       Size="Size.Small">
+                                <MudIcon Icon="@(ev.EsEntrega ? Icons.Material.Filled.LocalShipping : Icons.Material.Filled.Videocam)"
+                                         Size="Size.Small" />
+                            </MudAvatar>
+                            <div>
+                                <div class="fw-bold text-dark" style="font-size: 13px;">@ev.NombreProyecto</div>
+                                <div class="text-muted-custom">@ev.TipoEvento</div>
+                            </div>
+                        </div>
+
+                        @if (ev.Concretada == true)
+                        {
+                            <span class="badge bg-success">Concretada</span>
+                        }
+                        else if (ev.Concretada == false)
+                        {
+                            <span class="badge bg-danger">No concretada</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-secondary">Pendiente</span>
+                        }
+                    </div>
+
+                    <div class="d-flex flex-wrap justify-space-between align-center gap-2 pt-2 border-top">
+                        <div class="d-flex align-center gap-2 text-muted-custom">
+                            <span>📅 @ev.FechaTexto</span>
+                            <span>·</span>
+                            <span>🕒 @ev.Horario</span>
+                        </div>
+
+                        <span class="fw-semibold text-dark" style="font-size: 12px;">
+                            Gestionar →
+                        </span>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(ev.NombreEncargado))
+                    {
+                        <div class="text-muted-custom mt-1">
+                            Encargado: @ev.NombreEncargado
+                        </div>
+                    }
+                </MudPaper>
+            }
+        </div>
+    }
+</div>
+
+<style>
+    .dashboard-container {
+        max-width: 480px;
+        margin: 0 auto;
+        background-color: #f4f6f9;
+        min-height: 100vh;
+        padding: calc(32px + env(safe-area-inset-top, 0px)) 16px calc(90px + env(safe-area-inset-bottom, 0px)) 16px;
+        box-sizing: border-box;
+    }
+
+    .text-dark {
+        color: #111827 !important;
+    }
+
+    .text-muted-custom {
+        color: #6b7280 !important;
+        font-size: 12px;
+    }
+
+    .card-section {
+        background-color: #ffffff !important;
+        border-radius: 16px !important;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.02) !important;
+    }
+
+    .sub-card {
+        background-color: #ffffff !important;
+        border-radius: 14px !important;
+        border: 1px solid #e5e7eb !important;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.02) !important;
+    }
+
+    .filter-pill {
+        border: 1px solid #d1d5db;
+        background-color: #ffffff;
+        color: #374151;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+        .filter-pill.active {
+            background-color: #181c24;
+            border-color: #181c24;
+            color: #ffffff;
+        }
+</style>
+
+@code {
+    private sealed record EventoMovilItem(
+        int VisitaId,
+        string NombreProyecto,
+        string NombreEncargado,
+        string TipoEvento,
+        bool EsEntrega,
+        DateOnly FechaRaw,
+        string FechaTexto,
+        string Horario,
+        bool? Concretada);
+
+    private sealed record EstadoLocalVisita(bool? Concretada, string? Motivo);
+
+    private const string PrefKeyVisitasEstado = "carpinteria_maui_visitas_estado_v1";
+
+    private bool _cargando = true;
+    private string _filtroTipo = "todos";
+    private string? _tokenActual;
+    private List<EventoMovilItem> _eventos = new();
+
+    private IEnumerable<EventoMovilItem> EventosFiltrados =>
+        _eventos.Where(e => _filtroTipo switch
+        {
+            "visita" => !e.EsEntrega,
+            "entrega" => e.EsEntrega,
+            _ => true
+        });
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tokenActual = await AuthService.ObtenerTokenAsync();
+        if (string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
+        await CargarEventos();
+    }
+
+    private async Task<bool> ManejarNoAutorizadoAsync(HttpStatusCode statusCode)
+    {
+        if (statusCode != HttpStatusCode.Unauthorized)
+            return false;
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+        return true;
+    }
+
+    private Dictionary<int, EstadoLocalVisita> CargarDiccionarioLocal()
+    {
+        try
+        {
+            var raw = Microsoft.Maui.Storage.Preferences.Default.Get(PrefKeyVisitasEstado, string.Empty);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                return JsonSerializer.Deserialize<Dictionary<int, EstadoLocalVisita>>(raw) ?? new();
+            }
+        }
+        catch { }
+        return new();
+    }
+
+    private async Task CargarEventos()
+    {
+        try
+        {
+            _cargando = true;
+            var token = !string.IsNullOrWhiteSpace(_tokenActual)
+                ? _tokenActual
+                : await AuthService.ObtenerTokenAsync();
+
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                Navigation.NavigateTo("/", forceLoad: true);
+                return;
+            }
+
+            var request = new HttpRequestMessage(HttpMethod.Get, "api/visitasentregas?page=1&pageSize=100");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var response = await Http.SendAsync(request);
+            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+
+            if (!response.IsSuccessStatusCode)
+            {
+                Console.WriteLine($"No se pudieron cargar las visitas y entregas ({(int)response.StatusCode}).");
+                _eventos = new();
+                return;
+            }
+
+            var raw = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(raw);
+            var locales = CargarDiccionarioLocal();
+            var lista = new List<EventoMovilItem>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(item, "visitaId", "visitaEntregaId", "id");
+                string proyecto = LeerString(item, "nombreProyecto", "nombre");
+                if (string.IsNullOrWhiteSpace(proyecto)) proyecto = $"Proyecto #{id}";
+
+                string encargado = LeerString(item, "nombreEncargado", "encargado");
+                if (string.IsNullOrWhiteSpace(encargado)) encargado = "Sin asignar";
+
+                string tipo = LeerString(item, "tipoEvento", "tipoVisita", "tipo");
+                if (string.IsNullOrWhiteSpace(tipo)) tipo = "Visita de Presupuesto";
+                bool esEntrega = tipo.Contains("entrega", StringComparison.OrdinalIgnoreCase);
+
+                DateOnly fecha = LeerDateOnly(item, "fecha", "fechaVisita", "fechaProgramada");
+                string fechaTexto = fecha == default ? "Sin fecha" : fecha.ToString("dd/MM/yyyy");
+
+                TimeOnly hIni = LeerTimeOnly(item, "horaInicio", "hora");
+                TimeOnly hFin = LeerTimeOnly(item, "horaFin");
+                string horario = hIni == default
+                    ? "Sin horario"
+                    : hFin == default
+                        ? hIni.ToString("HH:mm")
+                        : $"{hIni:HH:mm} - {hFin:HH:mm}";
+
+                bool? concretada = LeerNullableBool(item, "concretada", "fueConcretada", "realizada");
+                if (locales.TryGetValue(id, out var local))
+                {
+                    concretada = local.Concretada;
+                }
+
+                lista.Add(new EventoMovilItem(id, proyecto, encargado, tipo, esEntrega, fecha, fechaTexto, horario, concretada));
+            }
+
+            _eventos = lista
+                .OrderByDescending(e => e.FechaRaw == DateOnly.FromDateTime(DateTime.Today))
+                .ThenBy(e => e.FechaRaw)
+                .ThenBy(e => e.Horario)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al cargar visitas y entregas: {ex.Message}");
+            _eventos = new();
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "visitas" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static bool? LeerNullableBool(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.True) return true;
+            if (p.Value.ValueKind == JsonValueKind.False) return false;
+        }
+        return null;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private static DateOnly LeerDateOnly(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.String)
+            {
+                var raw = p.Value.GetString();
+                if (DateOnly.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dOnly))
+                    return dOnly;
+                if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+                    return DateOnly.FromDateTime(dt);
+            }
+        }
+        return default;
+    }
+
+    private static TimeOnly LeerTimeOnly(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+        {
+            if (!keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase))) continue;
+            if (p.Value.ValueKind == JsonValueKind.String)
+            {
+                var raw = p.Value.GetString();
+                if (TimeOnly.TryParse(raw, out var t)) return t;
+                if (TimeSpan.TryParse(raw, out var ts)) return TimeOnly.FromTimeSpan(ts);
+            }
+        }
+        return default;
+    }
+
+    private void AbrirDetalle(int id) => Navigation.NavigateTo($"/visita-detalle/{id}");
+
+    private async Task Volver()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("history.back");
+        }
+        catch
+        {
+            Navigation.NavigateTo("/dashboard");
+        }
+    }
+}   

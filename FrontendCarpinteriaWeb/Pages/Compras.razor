@@ -1,0 +1,971 @@
+﻿@page "/compras"
+@using FrontendCarpinteriaWeb.Services
+@using System.Globalization
+@using System.Net
+@using System.Net.Http.Json
+@using System.Text.Json
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+
+<AdminGuard>
+    <div class="p-4" style="background-color: #f4f6f9; min-height: 100vh;">
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-4">
+            <div>
+                <MudText Typo="Typo.h5" Class="fw-bold" Style="color: #111827;">Compras de Materiales</MudText>
+                <MudText Typo="Typo.caption" Style="color: #6b7280;">Comprobantes de compra a proveedores y detalle de materiales ingresados</MudText>
+            </div>
+
+            <MudButton Variant="Variant.Filled"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="@AbrirModalNuevaCompra"
+                       Style="background-color: #181c24; color: white; border-radius: 10px; text-transform: none;">
+                Registrar Compra
+            </MudButton>
+        </div>
+
+        <!-- Tarjetas de resumen -->
+        <div class="row g-3 mb-4">
+            <div class="col-12 col-sm-6 col-md-4">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Comprobantes filtrados</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@ComprasFiltradas.Count()</div>
+                </MudPaper>
+            </div>
+            <div class="col-12 col-sm-6 col-md-4">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Unidades ingresadas</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@ComprasFiltradas.Sum(c => c.TotalUnidades)</div>
+                </MudPaper>
+            </div>
+            <div class="col-12 col-md-4">
+                <MudPaper Elevation="0" Class="pa-3" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+                    <div class="small text-muted">Monto total acumulado</div>
+                    <div class="fs-5 fw-bold text-dark mt-1">@FormatearMoneda(ComprasFiltradas.Sum(c => c.Total))</div>
+                </MudPaper>
+            </div>
+        </div>
+
+        <!-- Filtros -->
+        <MudPaper Elevation="0" Class="pa-4 mb-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            <div class="row g-3 align-items-end">
+                <div class="col-12 col-md-4">
+                    <label class="form-label small fw-semibold text-muted mb-1">Buscar</label>
+                    <input type="text"
+                           class="form-control"
+                           placeholder="N° comprobante, proveedor o material..."
+                           @bind="_textoBusqueda"
+                           @bind:event="oninput" />
+                </div>
+
+                <div class="col-12 col-sm-6 col-md-3">
+                    <label class="form-label small fw-semibold text-muted mb-1">Proveedor</label>
+                    <select class="form-select" @bind="_filtroProveedorId">
+                        <option value="0">Todos los proveedores</option>
+                        @foreach (var prov in _proveedores)
+                        {
+                            <option value="@prov.Id">@prov.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-6 col-md-2">
+                    <label class="form-label small fw-semibold text-muted mb-1">Desde</label>
+                    <input type="date" class="form-control" @bind="_filtroFechaDesde" />
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <label class="form-label small fw-semibold text-muted mb-1">Hasta</label>
+                    <input type="date" class="form-control" @bind="_filtroFechaHasta" />
+                </div>
+            </div>
+
+            @if (HayFiltrosActivos)
+            {
+                <div class="mt-3 pt-2 border-top d-flex justify-content-end">
+                    <button type="button" class="btn btn-link btn-sm text-decoration-none text-danger p-0" @onclick="LimpiarFiltros">
+                        Limpiar filtros
+                    </button>
+                </div>
+            }
+        </MudPaper>
+
+        <!-- Listado Maestro -->
+        <MudPaper Elevation="0" Class="pa-2" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            @if (_cargando)
+            {
+                <div class="d-flex justify-center pa-6">
+                    <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+                </div>
+            }
+            else if (!ComprasFiltradas.Any())
+            {
+                <MudText Typo="Typo.body2" Align="Align.Center" Class="pa-6" Style="color: #6b7280;">
+                    No hay comprobantes de compra que coincidan con los filtros actuales.
+                </MudText>
+            }
+            else
+            {
+                <MudTable T="CompraCabeceraRow" Items="@ComprasFiltradas" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                    <HeaderContent>
+                        <MudTh Style="width: 48px;"></MudTh>
+                        <MudTh>Fecha</MudTh>
+                        <MudTh>Comprobante</MudTh>
+                        <MudTh>Proveedor</MudTh>
+                        <MudTh Style="text-align: center;">Ítems</MudTh>
+                        <MudTh Style="text-align: right;">Total</MudTh>
+                        <MudTh Style="text-align: right;">Detalle</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>
+                            <button type="button"
+                                    class="btn btn-sm btn-light border rounded-2 px-2 py-1"
+                                    title="@(EstaExpandida(context) ? "Ocultar renglones" : "Desplegar renglones")"
+                                    @onclick="@(() => ToggleExpandir(context))">
+                                @(EstaExpandida(context) ? "▾" : "▸")
+                            </button>
+                        </MudTd>
+                        <MudTd DataLabel="Fecha" Style="white-space: nowrap;">
+                            @(context.Fecha == default ? "-" : context.Fecha.ToString("dd/MM/yyyy"))
+                        </MudTd>
+                        <MudTd DataLabel="Comprobante" Style="white-space: nowrap;">
+                            <span class="badge bg-dark text-white me-1">@context.TipoComprobante</span>
+                            <span class="fw-semibold text-dark">@context.NumeroComprobante</span>
+                        </MudTd>
+                        <MudTd DataLabel="Proveedor">
+                            <span class="fw-semibold text-dark">@context.NombreProveedor</span>
+                        </MudTd>
+                        <MudTd DataLabel="Ítems" Style="text-align: center;">
+                            <span class="badge bg-light text-dark border">@ConsolidarDetalles(context.Detalles).Count()</span>
+                        </MudTd>
+                        <MudTd DataLabel="Total" Style="text-align: right; white-space: nowrap;">
+                            <span class="fw-bold text-dark">@FormatearMoneda(context.Total)</span>
+                        </MudTd>
+                        <MudTd DataLabel="Detalle" Style="text-align: right;">
+                            <button type="button"
+                                    class="btn btn-outline-dark btn-sm rounded-2"
+                                    @onclick="@(() => AbrirModalDetalle(context))">
+                                Ver
+                            </button>
+                        </MudTd>
+                    </RowTemplate>
+                    <ChildRowContent>
+                        @if (EstaExpandida(context))
+                        {
+                            <MudTr>
+                                <td colspan="7" class="p-0" style="background-color: #f9fafb;">
+                                    <div class="p-3 ps-5">
+                                        <div class="small fw-semibold text-muted mb-2">
+                                            Materiales incluidos en @context.TipoComprobante @context.NumeroComprobante:
+                                        </div>
+                                        <table class="table table-sm table-bordered bg-white mb-0">
+                                            <thead class="table-light">
+                                                <tr class="small">
+                                                    <th>Material</th>
+                                                    <th class="text-end" style="width: 110px;">Cantidad</th>
+                                                    <th class="text-end" style="width: 150px;">Precio Unit.</th>
+                                                    <th class="text-end" style="width: 150px;">Subtotal</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach (var det in ConsolidarDetalles(context.Detalles))
+                                                {
+                                                    <tr class="small">
+                                                        <td class="text-dark">@det.NombreMaterial</td>
+                                                        <td class="text-end">@det.Cantidad</td>
+                                                        <td class="text-end">@FormatearMoneda(det.PrecioUnitario)</td>
+                                                        <td class="text-end fw-semibold">@FormatearMoneda(det.Subtotal)</td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </td>
+                            </MudTr>
+                        }
+                    </ChildRowContent>
+                </MudTable>
+            }
+        </MudPaper>
+    </div>
+
+    <!-- Modal Alta Maestro-Detalle -->
+    <MudDialog @bind-Visible="_mostrarModalAlta" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true })">
+        <TitleContent>
+            <MudText Typo="Typo.h6" Class="fw-bold">Registrar Comprobante de Compra</MudText>
+        </TitleContent>
+        <DialogContent>
+            <!-- Nivel 1: Cabecera -->
+            <div class="p-3 rounded-3 border bg-light mb-3">
+                <div class="small fw-bold text-dark mb-2">1. Datos del Comprobante (Cabecera)</div>
+                <div class="row g-2">
+                    <div class="col-12 col-md-6">
+                        <label class="form-label small fw-semibold text-muted mb-1">Proveedor *</label>
+                        <select class="form-select" @bind="_formProveedorId">
+                            <option value="0">-- Seleccioná un proveedor --</option>
+                            @foreach (var prov in _proveedores)
+                            {
+                                <option value="@prov.Id">@prov.Nombre</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small fw-semibold text-muted mb-1">Tipo *</label>
+                        <select class="form-select" @bind="_formTipoComprobante">
+                            <option value="Factura A">Factura A</option>
+                            <option value="Factura B">Factura B</option>
+                            <option value="Factura C">Factura C</option>
+                            <option value="Remito">Remito</option>
+                            <option value="Ticket">Ticket</option>
+                        </select>
+                    </div>
+
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small fw-semibold text-muted mb-1">Fecha *</label>
+                        <input type="date" class="form-control" @bind="_formFecha" />
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold text-muted mb-1">N° de comprobante *</label>
+                        <input type="text"
+                               maxlength="50"
+                               class="form-control"
+                               placeholder="Ej: 0001-00004521"
+                               @bind="_formNumeroComprobante" />
+                    </div>
+                </div>
+            </div>
+
+            <!-- Nivel 2: Detalle -->
+            <div class="p-3 rounded-3 border mb-3">
+                <div class="small fw-bold text-dark mb-2">2. Materiales Comprados (Detalle)</div>
+                <div class="row g-2 align-items-end mb-2">
+                    <div class="col-12 col-md-5">
+                        <label class="form-label small fw-semibold text-muted mb-1">Material *</label>
+                        <select class="form-select" @bind="_itemMaterialId">
+                            <option value="0">-- Seleccioná un material --</option>
+                            @foreach (var mat in _materiales)
+                            {
+                                <option value="@mat.Id">@mat.Nombre</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="col-4 col-md-2">
+                        <label class="form-label small fw-semibold text-muted mb-1">Cantidad *</label>
+                        <input type="number" step="1" min="1" class="form-control" @bind="_itemCantidad" />
+                    </div>
+
+                    <div class="col-5 col-md-3">
+                        <label class="form-label small fw-semibold text-muted mb-1">Precio unit. *</label>
+                        <input type="number" step="0.01" min="0" class="form-control" @bind="_itemPrecioUnitario" />
+                    </div>
+
+                    <div class="col-3 col-md-2">
+                        <button type="button"
+                                class="btn btn-dark w-100 rounded-2"
+                                style="background-color: #181c24;"
+                                @onclick="AgregarItemDetalle">
+                            Agregar
+                        </button>
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-3">
+                    <div class="col-12 col-sm-6">
+                        <label class="form-label small fw-semibold text-muted mb-1">Cód. producto proveedor (opcional)</label>
+                        <input type="text"
+                               maxlength="100"
+                               class="form-control form-control-sm"
+                               placeholder="Ej: FAP-18-ROBLE"
+                               @bind="_itemCodigoProveedor" />
+                    </div>
+
+                    <div class="col-12 col-sm-6">
+                        <label class="form-label small fw-semibold text-muted mb-1">Unidad de compra (opcional)</label>
+                        <input type="text"
+                               maxlength="50"
+                               class="form-control form-control-sm"
+                               placeholder="Ej: Placa, Unidad, Metro"
+                               @bind="_itemUnidadCompra" />
+                    </div>
+                </div>
+
+                @if (!_formDetalles.Any())
+                {
+                    <div class="text-center text-muted small py-3 border rounded-2 bg-light">
+                        Todavía no agregaste materiales a este comprobante.
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr class="small">
+                                    <th>Material</th>
+                                    <th class="text-end" style="width: 80px;">Cant.</th>
+                                    <th class="text-end" style="width: 120px;">Precio Unit.</th>
+                                    <th class="text-end" style="width: 120px;">Subtotal</th>
+                                    <th style="width: 44px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for (int i = 0; i < _formDetalles.Count; i++)
+                                {
+                                    var idx = i;
+                                    var item = _formDetalles[idx];
+                                    <tr class="small">
+                                        <td>
+                                            <div class="fw-semibold text-dark">@item.NombreMaterial</div>
+                                            @if (!string.IsNullOrWhiteSpace(item.CodigoProductoProveedor) || !string.IsNullOrWhiteSpace(item.UnidadCompra))
+                                            {
+                                                <div class="text-muted" style="font-size: 0.75rem;">
+                                                    @if (!string.IsNullOrWhiteSpace(item.CodigoProductoProveedor))
+                                                    {
+                                                        <span>Cód: @item.CodigoProductoProveedor</span>
+                                                    }
+                                                    @if (!string.IsNullOrWhiteSpace(item.CodigoProductoProveedor) && !string.IsNullOrWhiteSpace(item.UnidadCompra))
+                                                    {
+                                                        <span> · </span>
+                                                    }
+                                                    @if (!string.IsNullOrWhiteSpace(item.UnidadCompra))
+                                                    {
+                                                        <span>Unidad: @item.UnidadCompra</span>
+                                                    }
+                                                </div>
+                                            }
+                                        </td>
+                                        <td class="text-end">@item.Cantidad</td>
+                                        <td class="text-end">@FormatearMoneda(item.PrecioUnitario)</td>
+                                        <td class="text-end fw-semibold">@FormatearMoneda(item.Subtotal)</td>
+                                        <td class="text-end">
+                                            <button type="button"
+                                                    class="btn btn-link btn-sm text-danger text-decoration-none p-0"
+                                                    title="Quitar renglón"
+                                                    @onclick="@(() => QuitarItemDetalle(idx))">
+                                                ✕
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+
+            <div class="p-3 rounded-3 bg-light border d-flex justify-content-between align-items-center">
+                <span class="small text-muted">
+                    Total del comprobante (@_formDetalles.Count renglón/es · @_formDetalles.Sum(d => d.Cantidad) un.):
+                </span>
+                <span class="fw-bold text-dark fs-6">@FormatearMoneda(_formDetalles.Sum(d => d.Subtotal))</span>
+            </div>
+        </DialogContent>
+        <DialogActions>
+            <MudButton OnClick="@CerrarModalAlta" Style="text-transform: none;">Cancelar</MudButton>
+            <MudButton Variant="Variant.Filled"
+                       OnClick="@GuardarCompra"
+                       Disabled="@_guardando"
+                       Style="background-color: #181c24; color: white; text-transform: none;">
+                Guardar Comprobante
+            </MudButton>
+        </DialogActions>
+    </MudDialog>
+
+    <!-- Modal Ver Detalle -->
+    <MudDialog @bind-Visible="_mostrarModalDetalle" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true })">
+        <TitleContent>
+            <MudText Typo="Typo.h6" Class="fw-bold">
+                @(_compraSeleccionada is null ? "Detalle de Compra" : $"{_compraSeleccionada.TipoComprobante} {_compraSeleccionada.NumeroComprobante}")
+            </MudText>
+        </TitleContent>
+        <DialogContent>
+            @if (_compraSeleccionada is not null)
+            {
+                <div class="row g-2 small mb-3 p-3 rounded-3 bg-light border">
+                    <div class="col-12 col-sm-6">
+                        <span class="text-muted">Proveedor:</span>
+                        <div class="fw-semibold text-dark">@_compraSeleccionada.NombreProveedor</div>
+                    </div>
+                    <div class="col-6 col-sm-3">
+                        <span class="text-muted">Fecha:</span>
+                        <div class="fw-semibold text-dark">@_compraSeleccionada.Fecha.ToString("dd/MM/yyyy")</div>
+                    </div>
+                    <div class="col-6 col-sm-3">
+                        <span class="text-muted">Total:</span>
+                        <div class="fw-bold text-dark">@FormatearMoneda(_compraSeleccionada.Total)</div>
+                    </div>
+                </div>
+
+                <table class="table table-sm table-bordered mb-0">
+                    <thead class="table-light">
+                        <tr class="small">
+                            <th>Material</th>
+                            <th class="text-end">Cantidad</th>
+                            <th class="text-end">Precio Unit.</th>
+                            <th class="text-end">Subtotal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var det in ConsolidarDetalles(_compraSeleccionada.Detalles))
+                        {
+                            <tr class="small">
+                                <td class="text-dark">@det.NombreMaterial</td>
+                                <td class="text-end">@det.Cantidad</td>
+                                <td class="text-end">@FormatearMoneda(det.PrecioUnitario)</td>
+                                <td class="text-end fw-semibold">@FormatearMoneda(det.Subtotal)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </DialogContent>
+        <DialogActions>
+            <MudButton OnClick="@(() => _mostrarModalDetalle = false)" Style="text-transform: none;">Cerrar</MudButton>
+        </DialogActions>
+    </MudDialog>
+</AdminGuard>
+
+@code {
+    private record OpcionCatalogo(int Id, string Nombre);
+
+    private record CompraDetalleItem(
+        int MaterialId,
+        string NombreMaterial,
+        int Cantidad,
+        decimal PrecioUnitario,
+        string? CodigoProductoProveedor = null,
+        string? UnidadCompra = null)
+    {
+        public decimal Subtotal => Cantidad * PrecioUnitario;
+    }
+
+    private record CompraCabeceraRow(
+        string ClaveUnica,
+        int CompraId,
+        int ProveedorId,
+        string NombreProveedor,
+        string TipoComprobante,
+        string NumeroComprobante,
+        DateTime Fecha,
+        List<CompraDetalleItem> Detalles)
+    {
+        public int TotalUnidades => Detalles.Sum(d => d.Cantidad);
+        public decimal Total => Detalles.Sum(d => d.Subtotal);
+    }
+
+    private List<CompraCabeceraRow> _compras = new();
+    private List<OpcionCatalogo> _proveedores = new();
+    private List<OpcionCatalogo> _materiales = new();
+    private HashSet<string> _filasExpandidas = new();
+
+    private bool _cargando = true;
+    private bool _guardando = false;
+    private bool _mostrarModalAlta = false;
+    private bool _mostrarModalDetalle = false;
+    private CompraCabeceraRow? _compraSeleccionada;
+
+    private string _textoBusqueda = string.Empty;
+    private int _filtroProveedorId = 0;
+    private DateTime? _filtroFechaDesde = null;
+    private DateTime? _filtroFechaHasta = null;
+
+    // Cabecera formulario
+    private int _formProveedorId = 0;
+    private string _formTipoComprobante = "Factura A";
+    private string _formNumeroComprobante = string.Empty;
+    private DateTime _formFecha = DateTime.Today;
+
+    // Renglón en carga
+    private int _itemMaterialId = 0;
+    private int _itemCantidad = 1;
+    private decimal _itemPrecioUnitario = 0;
+    private string _itemCodigoProveedor = string.Empty;
+    private string _itemUnidadCompra = string.Empty;
+    private List<CompraDetalleItem> _formDetalles = new();
+
+    private bool HayFiltrosActivos =>
+        !string.IsNullOrWhiteSpace(_textoBusqueda)
+        || _filtroProveedorId > 0
+        || _filtroFechaDesde.HasValue
+        || _filtroFechaHasta.HasValue;
+
+    private IEnumerable<CompraCabeceraRow> ComprasFiltradas =>
+        _compras.Where(c =>
+        {
+            if (_filtroProveedorId > 0 && c.ProveedorId != _filtroProveedorId)
+                return false;
+
+            if (_filtroFechaDesde.HasValue && c.Fecha != default && c.Fecha.Date < _filtroFechaDesde.Value.Date)
+                return false;
+
+            if (_filtroFechaHasta.HasValue && c.Fecha != default && c.Fecha.Date > _filtroFechaHasta.Value.Date)
+                return false;
+
+            if (string.IsNullOrWhiteSpace(_textoBusqueda))
+                return true;
+
+            return c.NombreProveedor.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || c.TipoComprobante.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || c.NumeroComprobante.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || c.Detalles.Any(d => d.NombreMaterial.Contains(_textoBusqueda, StringComparison.OrdinalIgnoreCase));
+        });
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await AuthService.EsAdministradorAsync())
+        {
+            _cargando = false;
+            return;
+        }
+
+        await Task.WhenAll(CargarProveedores(), CargarMateriales());
+        await CargarCompras();
+    }
+
+    private static string FormatearMoneda(decimal monto) =>
+        monto.ToString("C2", new CultureInfo("es-AR"));
+
+    private static IEnumerable<CompraDetalleItem> ConsolidarDetalles(IEnumerable<CompraDetalleItem> detalles)
+    {
+        return detalles
+            .GroupBy(d => new { d.MaterialId, d.NombreMaterial, d.PrecioUnitario })
+            .Select(g => new CompraDetalleItem(
+                g.Key.MaterialId,
+                g.Key.NombreMaterial,
+                g.Sum(x => x.Cantidad),
+                g.Key.PrecioUnitario,
+                g.Select(x => x.CodigoProductoProveedor).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c)),
+                g.Select(x => x.UnidadCompra).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u))
+            ));
+    }
+
+    private bool EstaExpandida(CompraCabeceraRow row) => _filasExpandidas.Contains(row.ClaveUnica);
+
+    private void ToggleExpandir(CompraCabeceraRow row)
+    {
+        if (!_filasExpandidas.Add(row.ClaveUnica))
+            _filasExpandidas.Remove(row.ClaveUnica);
+    }
+
+    private void AbrirModalDetalle(CompraCabeceraRow row)
+    {
+        _compraSeleccionada = row;
+        _mostrarModalDetalle = true;
+    }
+
+    private void LimpiarFiltros()
+    {
+        _textoBusqueda = string.Empty;
+        _filtroProveedorId = 0;
+        _filtroFechaDesde = null;
+        _filtroFechaHasta = null;
+    }
+
+    private void AbrirModalNuevaCompra()
+    {
+        _formProveedorId = _proveedores.FirstOrDefault()?.Id ?? 0;
+        _formTipoComprobante = "Factura A";
+        _formNumeroComprobante = string.Empty;
+        _formFecha = DateTime.Today;
+
+        _itemMaterialId = _materiales.FirstOrDefault()?.Id ?? 0;
+        _itemCantidad = 1;
+        _itemPrecioUnitario = 0;
+        _itemCodigoProveedor = string.Empty;
+        _itemUnidadCompra = string.Empty;
+        _formDetalles = new();
+
+        _mostrarModalAlta = true;
+    }
+
+    private void CerrarModalAlta() => _mostrarModalAlta = false;
+
+    private static string? LimpiarOpcional(string? valor) =>
+        string.IsNullOrWhiteSpace(valor) ? null : valor.Trim();
+
+    private void AgregarItemDetalle()
+    {
+        if (_itemMaterialId <= 0)
+        {
+            Snackbar.Add("Seleccioná un material para agregar.", Severity.Warning);
+            return;
+        }
+
+        if (_itemCantidad <= 0)
+        {
+            Snackbar.Add("La cantidad debe ser mayor a cero.", Severity.Warning);
+            return;
+        }
+
+        if (_itemPrecioUnitario < 0)
+        {
+            Snackbar.Add("El precio unitario no puede ser negativo.", Severity.Warning);
+            return;
+        }
+
+        var codProv = LimpiarOpcional(_itemCodigoProveedor);
+        var uniCompra = LimpiarOpcional(_itemUnidadCompra);
+        var nomMat = _materiales.FirstOrDefault(m => m.Id == _itemMaterialId)?.Nombre ?? $"Material #{_itemMaterialId}";
+
+        var existenteIdx = _formDetalles.FindIndex(d =>
+            d.MaterialId == _itemMaterialId &&
+            d.PrecioUnitario == _itemPrecioUnitario);
+
+        if (existenteIdx >= 0)
+        {
+            var actual = _formDetalles[existenteIdx];
+            _formDetalles[existenteIdx] = actual with
+            {
+                Cantidad = actual.Cantidad + _itemCantidad,
+                CodigoProductoProveedor = actual.CodigoProductoProveedor ?? codProv,
+                UnidadCompra = actual.UnidadCompra ?? uniCompra
+            };
+        }
+        else
+        {
+            _formDetalles.Add(new CompraDetalleItem(
+                _itemMaterialId,
+                nomMat,
+                _itemCantidad,
+                _itemPrecioUnitario,
+                codProv,
+                uniCompra));
+        }
+
+        _itemCantidad = 1;
+        _itemPrecioUnitario = 0;
+        _itemCodigoProveedor = string.Empty;
+        _itemUnidadCompra = string.Empty;
+    }
+
+    private void QuitarItemDetalle(int index)
+    {
+        if (index >= 0 && index < _formDetalles.Count)
+            _formDetalles.RemoveAt(index);
+    }
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task CargarProveedores()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/proveedores?soloActivos=true");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<OpcionCatalogo>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(el, "idProveedor", "proveedorId", "id");
+                string nom = LeerString(el, "razonSocial", "nombreProveedor", "nombre");
+                if (id > 0 && !string.IsNullOrWhiteSpace(nom))
+                    lista.Add(new OpcionCatalogo(id, nom.Trim()));
+            }
+
+            _proveedores = lista.OrderBy(x => x.Nombre).ToList();
+        }
+        catch
+        {
+            _proveedores = new();
+        }
+    }
+
+    private async Task CargarMateriales()
+    {
+        try
+        {
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/materiales?page=1&pageSize=300");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<OpcionCatalogo>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(el, "materialId", "id");
+                string nom = LeerString(el, "nombreColorDiseno", "nombreMaterial", "nombre");
+                string marca = LeerString(el, "marcaProveedor", "marca");
+                string etiqueta = !string.IsNullOrWhiteSpace(marca) ? $"{nom.Trim()} ({marca.Trim()})" : nom.Trim();
+
+                if (id > 0 && !string.IsNullOrWhiteSpace(etiqueta))
+                    lista.Add(new OpcionCatalogo(id, etiqueta));
+            }
+
+            _materiales = lista.OrderBy(x => x.Nombre).ToList();
+        }
+        catch
+        {
+            _materiales = new();
+        }
+    }
+
+    private async Task CargarCompras()
+    {
+        try
+        {
+            _cargando = true;
+            var req = await CrearRequestConToken(HttpMethod.Get, "api/compras");
+            var res = await Http.SendAsync(req);
+
+            if (!res.IsSuccessStatusCode)
+            {
+                if (res.StatusCode != HttpStatusCode.NotFound)
+                {
+                    var err = await res.Content.ReadAsStringAsync();
+                    Snackbar.Add($"No se pudieron cargar las compras ({(int)res.StatusCode}): {err}", Severity.Warning);
+                }
+                _compras = new();
+                return;
+            }
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var cabeceras = new List<CompraCabeceraRow>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
+            {
+                int compraId = LeerInt(el, "compraId", "id");
+                int provId = LeerInt(el, "proveedorId");
+
+                string nomProv = LeerString(el, "nombreProveedor", "razonSocial");
+                if (string.IsNullOrWhiteSpace(nomProv) && el.TryGetProperty("proveedor", out var provObj) && provObj.ValueKind == JsonValueKind.Object)
+                    nomProv = LeerString(provObj, "razonSocial", "nombre");
+                if (string.IsNullOrWhiteSpace(nomProv))
+                    nomProv = _proveedores.FirstOrDefault(p => p.Id == provId)?.Nombre ?? (provId > 0 ? $"Proveedor #{provId}" : "Sin proveedor");
+
+                string tipo = LeerString(el, "tipoComprobante", "tipo");
+                if (string.IsNullOrWhiteSpace(tipo)) tipo = "Comprobante";
+
+                string numero = LeerString(el, "numeroComprobante", "comprobante", "observaciones", "observacion");
+                if (string.IsNullOrWhiteSpace(numero)) numero = compraId > 0 ? $"#{compraId}" : "-";
+
+                DateTime fecha = LeerDateTime(el, "fechaCompra", "fecha");
+                var detalles = ExtraerDetalles(el);
+
+                string clave = compraId > 0
+                    ? $"id-{compraId}"
+                    : $"{provId}-{tipo.Trim().ToUpperInvariant()}-{numero.Trim().ToUpperInvariant()}";
+
+                cabeceras.Add(new CompraCabeceraRow(
+                    clave,
+                    compraId,
+                    provId,
+                    nomProv,
+                    tipo.Trim(),
+                    numero.Trim(),
+                    fecha,
+                    detalles));
+            }
+
+            _compras = cabeceras
+                .OrderByDescending(c => c.Fecha)
+                .ThenByDescending(c => c.CompraId)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar compras: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private List<CompraDetalleItem> ExtraerDetalles(JsonElement el)
+    {
+        var lista = new List<CompraDetalleItem>();
+
+        foreach (var propName in new[] { "detalles", "comprasDetalle", "compraDetalles", "items", "renglones" })
+        {
+            if (el.TryGetProperty(propName, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var d in arr.EnumerateArray())
+                {
+                    lista.Add(LeerRenglonDetalle(d));
+                }
+                return lista;
+            }
+        }
+
+        int matId = LeerInt(el, "materialId");
+        int cant = LeerInt(el, "cantidad");
+        if (matId > 0 || cant > 0)
+        {
+            lista.Add(LeerRenglonDetalle(el));
+        }
+
+        return lista;
+    }
+
+    private CompraDetalleItem LeerRenglonDetalle(JsonElement d)
+    {
+        int matId = LeerInt(d, "materialId");
+        string nomMat = LeerString(d, "nombreMaterial", "nombreColorDiseno");
+        if (string.IsNullOrWhiteSpace(nomMat) && d.TryGetProperty("material", out var matObj) && matObj.ValueKind == JsonValueKind.Object)
+            nomMat = LeerString(matObj, "nombreColorDiseno", "nombreMaterial", "nombre");
+        if (string.IsNullOrWhiteSpace(nomMat))
+            nomMat = _materiales.FirstOrDefault(m => m.Id == matId)?.Nombre ?? (matId > 0 ? $"Material #{matId}" : "Sin material");
+
+        int cant = LeerInt(d, "cantidad");
+        decimal precio = LeerDecimal(d, "precioUnitario", "costoUnitario", "precio");
+        string? codProv = LimpiarOpcional(LeerString(d, "codigoProductoProveedor"));
+        string? uniCompra = LimpiarOpcional(LeerString(d, "unidadCompra"));
+
+        return new CompraDetalleItem(matId, nomMat, cant, precio, codProv, uniCompra);
+    }
+
+    private async Task GuardarCompra()
+    {
+        if (_formProveedorId <= 0)
+        {
+            Snackbar.Add("Seleccioná un proveedor.", Severity.Warning);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_formTipoComprobante))
+        {
+            Snackbar.Add("Seleccioná el tipo de comprobante.", Severity.Warning);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_formNumeroComprobante))
+        {
+            Snackbar.Add("Ingresá el n° de comprobante.", Severity.Warning);
+            return;
+        }
+
+        if (!_formDetalles.Any())
+        {
+            Snackbar.Add("Agregá al menos un material al detalle del comprobante.", Severity.Warning);
+            return;
+        }
+
+        var numLimpio = _formNumeroComprobante.Trim();
+        var tipoLimpio = _formTipoComprobante.Trim();
+
+        bool yaExiste = _compras.Any(c =>
+            c.ProveedorId == _formProveedorId &&
+            string.Equals(c.TipoComprobante, tipoLimpio, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(c.NumeroComprobante, numLimpio, StringComparison.OrdinalIgnoreCase));
+
+        if (yaExiste)
+        {
+            Snackbar.Add($"Ya existe {tipoLimpio} N° {numLimpio} registrada para ese proveedor.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+
+            var payload = new
+            {
+                ProveedorId = _formProveedorId,
+                TipoComprobante = tipoLimpio,
+                NumeroComprobante = numLimpio,
+                FechaCompra = _formFecha,
+                Detalles = _formDetalles.Select(d => new
+                {
+                    MaterialId = d.MaterialId,
+                    Cantidad = d.Cantidad,
+                    PrecioUnitario = d.PrecioUnitario,
+                    CodigoProductoProveedor = d.CodigoProductoProveedor,
+                    UnidadCompra = d.UnidadCompra
+                }).ToList()
+            };
+
+            var req = await CrearRequestConToken(HttpMethod.Post, "api/compras");
+            req.Content = JsonContent.Create(payload);
+            var res = await Http.SendAsync(req);
+
+            if (!res.IsSuccessStatusCode)
+            {
+                var err = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo registrar el comprobante ({(int)res.StatusCode}): {err}", Severity.Error);
+                return;
+            }
+
+            Snackbar.Add("Comprobante de compra registrado correctamente.", Severity.Success);
+            _mostrarModalAlta = false;
+            await CargarCompras();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al registrar compra: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static decimal LeerDecimal(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetDecimal(out decimal v))
+                return v;
+        return 0m;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private static DateTime LeerDateTime(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String &&
+                DateTime.TryParse(p.Value.GetString(), out var dt))
+                return dt;
+        return default;
+    }
+}

@@ -1,7 +1,14 @@
 ﻿@inherits LayoutComponentBase
+@implements IAsyncDisposable
 @inject NavigationManager Navigation
-@using FrontendCarpinteriaWeb.DTOs.Notificacion.Response
 @inject HttpClient Http
+@inject ISnackbar Snackbar
+@inject AuthService AuthService
+@using System.Net
+@using System.Net.Http
+@using System.Threading
+@using FrontendCarpinteriaWeb.DTOs.Notificacion.Response
+@using FrontendCarpinteriaWeb.Services
 
 <MudThemeProvider />
 <MudDialogProvider />
@@ -18,59 +25,128 @@ else
     <MudLayout>
         <!-- Barra Superior -->
         <MudAppBar Elevation="1" Class="carpentry-appbar" Dense="true">
-            <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="@ToggleDrawer" />
+            <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="@ToggleDrawer" Class="no-print" />
             <MudText Typo="Typo.subtitle1" Class="fw-bold ms-2">Sistema de Carpintería - Panel Admin</MudText>
 
             <MudSpacer />
 
-            <!-- Buscador central superior -->
-            <div class="d-none d-md-flex align-center mx-4" style="width: 300px;">
-                <MudTextField T="string" Placeholder="Buscar..." Variant="Variant.Outlined" Margin="Margin.Dense"
-                              Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Class="bg-white rounded" />
-            </div>
+            @if (_esAdmin)
+            {
+                <!-- Campanita con badge bien posicionado -->
+                <div class="d-flex align-center mx-2 no-print campana-wrapper">
+                    @if (_notificacionesNoLeidas > 0)
+                    {
+                        <MudBadge Content="@_notificacionesNoLeidas" Color="Color.Error" Class="noti-badge-ajustado">
+                            <MudIconButton Icon="@Icons.Material.Filled.Notifications"
+                                           Color="Color.Inherit"
+                                           Size="Size.Small"
+                                           OnClick="@ToggleRightDrawer" />
+                        </MudBadge>
+                    }
+                    else
+                    {
+                        <MudIconButton Icon="@Icons.Material.Outlined.Notifications"
+                                       Color="Color.Inherit"
+                                       Size="Size.Small"
+                                       OnClick="@ToggleRightDrawer" />
+                    }
+                </div>
 
-            <MudBadge Content="@_notificacionesNoLeidas" Color="Color.Error" Overlap="true" Class="mx-2">
-                <MudIconButton Icon="@Icons.Material.Filled.Notifications" Color="Color.Inherit" OnClick="@ToggleRightDrawer" />
-            </MudBadge>
+                <!-- Perfil de Usuario en AppBar con desplegable -->
+                <div class="ms-2 no-print position-relative">
+                    <button type="button"
+                            class="btn btn-link text-white text-decoration-none d-flex align-center px-2 py-1 rounded-2 admin-trigger"
+                            @onclick="@ToggleMenuAdmin">
+                        <MudAvatar Size="Size.Small" Color="Color.Dark">@_inicialUsuario</MudAvatar>
+                        <span class="ms-2 fw-semibold small d-none d-sm-inline">@_nombreUsuario</span>
+                        <span class="ms-1 small d-none d-sm-inline">@(_menuAdminAbierto ? "▲" : "▼")</span>
+                    </button>
 
-            <!-- Perfil de Usuario en AppBar -->
-            <div class="d-flex align-center ms-3">
-                <MudAvatar Size="Size.Small" Color="Color.Dark">A</MudAvatar>
-                <MudText Typo="Typo.body2" Class="ms-2 fw-semibold d-none d-sm-block">Admin</MudText>
-            </div>
+                    @if (_menuAdminAbierto)
+                    {
+                        <div class="admin-dropdown-backdrop" @onclick="@CerrarMenuAdmin"></div>
+                        <div class="admin-dropdown-menu shadow border rounded-3 py-1">
+                            <button type="button"
+                                    class="btn btn-link text-danger text-decoration-none w-100 text-start px-3 py-2 small d-flex align-center gap-2"
+                                    @onclick="@CerrarSesion">
+                                <span class="bi bi-box-arrow-right" aria-hidden="true"></span>
+                                <span>Cerrar Sesión</span>
+                            </button>
+                        </div>
+                    }
+                </div>
+            }
         </MudAppBar>
 
         <!-- Menú de Navegación Lateral Izquierdo -->
-        <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="1" Class="carpentry-drawer">
+        <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="1" Class="carpentry-drawer no-print">
             <NavMenu />
         </MudDrawer>
 
-        <!-- Panel Derecho de Notificaciones Dinámicas -->
-        <MudDrawer @bind-Open="_rightDrawerOpen" Anchor="Anchor.Right" Elevation="1" Variant="DrawerVariant.Persistent" Width="320px" Class="carpentry-right-drawer pa-4">
-            <div class="d-flex justify-space-between align-center mb-3">
-                <MudText Typo="Typo.subtitle1" Class="fw-bold">Notificaciones</MudText>
-            </div>
-
-            <div class="mb-4">
-                @if (_notificaciones == null || !_notificaciones.Any())
-                {
-                    <MudText Typo="Typo.body2" Class="text-muted">No hay notificaciones recientes.</MudText>
-                }
-                else
-                {
-                    <div class="d-flex flex-column gap-3">
-                        @foreach (var noti in _notificaciones)
-                        {
-                            <div class="border-bottom pb-2">
-                                <MudText Typo="Typo.body2" Class="fw-semibold text-dark">@noti.Titulo</MudText>
-                                <MudText Typo="Typo.body2" Class="text-muted small">@noti.Mensaje</MudText>
-                                <MudText Typo="Typo.caption" Class="text-muted">@noti.FechaHora.ToString("dd/MM/yyyy HH:mm")</MudText>
-                            </div>
-                        }
+        <!-- Panel Derecho de Notificaciones (solo sin leer y para Admin) -->
+        @if (_esAdmin)
+        {
+            <MudDrawer @bind-Open="_rightDrawerOpen" Anchor="Anchor.Right" Elevation="1" Variant="DrawerVariant.Persistent" Width="330px" Class="carpentry-right-drawer pa-4 no-print">
+                <div class="d-flex justify-space-between align-center mb-3 pb-2 border-bottom">
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Class="fw-bold">Notificaciones</MudText>
+                        <MudText Typo="Typo.caption" Style="color: #6b7280;">@_notificacionesNoLeidas sin leer</MudText>
                     </div>
-                }
-            </div>
-        </MudDrawer>
+
+                    <div class="d-flex align-center gap-1">
+                        @if (NotificacionesSinLeer.Any())
+                        {
+                            <button type="button"
+                                    class="btn btn-outline-dark btn-sm py-1 px-2 rounded-2"
+                                    style="font-size: 11px; white-space: nowrap;"
+                                    disabled="@_limpiandoNotificaciones"
+                                    @onclick="@MarcarTodasComoLeidas">
+                                @(_limpiandoNotificaciones ? "Limpiando..." : "Limpiar")
+                            </button>
+                        }
+                        <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@ToggleRightDrawer" />
+                    </div>
+                </div>
+
+                <div>
+                    @if (_cargandoNotificaciones && !_notificaciones.Any())
+                    {
+                        <div class="d-flex justify-center pa-4">
+                            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Dark" />
+                        </div>
+                    }
+                    else if (!NotificacionesSinLeer.Any())
+                    {
+                        <MudText Typo="Typo.body2" Class="text-muted">No tenés notificaciones sin leer.</MudText>
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-column gap-3">
+                            @foreach (var noti in NotificacionesSinLeer)
+                            {
+                                <div class="border-bottom pb-2 d-flex justify-space-between align-start gap-2">
+                                    <div class="flex-grow-1">
+                                        <MudText Typo="Typo.body2" Class="fw-semibold text-dark">@noti.Titulo</MudText>
+                                        <MudText Typo="Typo.body2" Class="text-muted small">@noti.Mensaje</MudText>
+                                        <MudText Typo="Typo.caption" Class="text-muted">
+                                            @(noti.FechaHora == default ? string.Empty : noti.FechaHora.ToString("dd/MM/yyyy HH:mm"))
+                                        </MudText>
+                                    </div>
+                                    <button type="button"
+                                            class="btn btn-light border btn-sm py-0 px-2 rounded-2 text-dark"
+                                            style="font-size: 11px; white-space: nowrap;"
+                                            title="Marcar como leída"
+                                            disabled="@_limpiandoNotificaciones"
+                                            @onclick="@(() => MarcarUnaComoLeida(noti))">
+                                        Leída
+                                    </button>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </MudDrawer>
+        }
 
         <!-- Contenido Principal -->
         <MudMainContent Class="carpentry-main-content">
@@ -99,14 +175,48 @@ else
         color: white !important;
     }
 
-    /* Drawer izquierdo con el tono oscuro solicitado y textos en blanco */
+    .campana-wrapper {
+        padding-top: 2px;
+    }
+
+    .noti-badge-ajustado .mud-badge {
+        top: 2px !important;
+        right: 2px !important;
+        font-size: 10px !important;
+        height: 16px !important;
+        min-width: 16px !important;
+        padding: 0 4px !important;
+    }
+
+    .admin-trigger:hover {
+        background-color: rgba(255, 255, 255, 0.08);
+    }
+
+    .admin-dropdown-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1290;
+    }
+
+    .admin-dropdown-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        min-width: 170px;
+        background-color: #ffffff;
+        z-index: 1300;
+    }
+
+        .admin-dropdown-menu button:hover {
+            background-color: #f9fafb;
+        }
+
     .carpentry-drawer {
         background-color: #1e2028 !important;
         border-right: 1px solid #2d3139;
         color: #ffffff !important;
     }
 
-        /* Forzar texto e iconos en blanco y un gris claro para hover */
         .carpentry-drawer .mud-nav-link,
         .carpentry-drawer .mud-nav-link .mud-typography,
         .carpentry-drawer .mud-nav-link .mud-icon-root {
@@ -127,14 +237,36 @@ else
         background-color: #eef2f6;
         min-height: 100vh;
     }
+
+    @@media print {
+        .no-print {
+            display: none !important;
+        }
+    }
 </style>
 
 @code {
     private bool _drawerOpen = true;
-    private bool _rightDrawerOpen = true;
+    private bool _rightDrawerOpen = false;
+    private bool _menuAdminAbierto = false;
+    private bool _cargandoNotificaciones = false;
+    private bool _limpiandoNotificaciones = false;
+    private bool _esAdmin = false;
+
+    private string _nombreUsuario = "Admin";
+    private string _inicialUsuario = "A";
+
+    private PeriodicTimer? _timerNotificaciones;
+    private CancellationTokenSource? _ctsNotificaciones;
+    private Task? _tareaPolling;
 
     private List<NotificacionResponse> _notificaciones = new();
-    private int _notificacionesNoLeidas = 0;
+    private int _notificacionesNoLeidas => _notificaciones.Count(n => !n.Leido);
+
+    private IEnumerable<NotificacionResponse> NotificacionesSinLeer =>
+        _notificaciones
+            .Where(n => !n.Leido)
+            .OrderByDescending(n => n.FechaHora);
 
     private bool EsPantallaEspecial =>
         Navigation.Uri.EndsWith("/") ||
@@ -145,24 +277,283 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        Navigation.LocationChanged += OnLocationChanged;
+        await SincronizarEstadoAdminAsync(esCargaInicial: true);
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        await SincronizarEstadoAdminAsync(esCargaInicial: false);
+    }
+
+    private void ResetearDatosUsuario()
+    {
+        _nombreUsuario = "Admin";
+        _inicialUsuario = "A";
+    }
+
+    private async Task CargarNombreUsuarioAsync()
+    {
+        var nombre = await AuthService.ObtenerNombreUsuarioAsync();
+        if (!string.IsNullOrWhiteSpace(nombre))
+        {
+            _nombreUsuario = nombre.Trim();
+            _inicialUsuario = _nombreUsuario[0].ToString().ToUpperInvariant();
+        }
+        else
+        {
+            ResetearDatosUsuario();
+        }
+    }
+
+    private async Task SincronizarEstadoAdminAsync(bool esCargaInicial)
+    {
         try
         {
-            _notificaciones = await Http.GetFromJsonAsync<List<NotificacionResponse>>("api/notificaciones") ?? new();
-            _notificacionesNoLeidas = _notificaciones.Count(n => !n.Leido);
+            _esAdmin = !EsPantallaEspecial && await AuthService.EsAdministradorAsync();
+
+            if (!_esAdmin)
+            {
+                _rightDrawerOpen = false;
+                _menuAdminAbierto = false;
+                _notificaciones.Clear();
+                ResetearDatosUsuario();
+                DetenerPollingNotificaciones();
+                await InvokeAsync(StateHasChanged);
+                return;
+            }
+
+            await CargarNombreUsuarioAsync();
+
+            var cargadas = await CargarNotificaciones(mostrarSpinner: esCargaInicial && !_notificaciones.Any());
+            if (cargadas)
+            {
+                IniciarPollingNotificaciones();
+            }
+
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al sincronizar estado de admin en Layout: {ex.Message}");
+        }
+    }
+
+    private void IniciarPollingNotificaciones()
+    {
+        if (_tareaPolling is not null) return;
+
+        _ctsNotificaciones = new CancellationTokenSource();
+        _timerNotificaciones = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        _tareaPolling = EjecutarPollingAsync(_timerNotificaciones, _ctsNotificaciones.Token);
+    }
+
+    private void DetenerPollingNotificaciones()
+    {
+        try
+        {
+            _ctsNotificaciones?.Cancel();
+        }
+        catch
+        {
+            // Ignorar si ya fue cancelado
+        }
+
+        _timerNotificaciones?.Dispose();
+        _timerNotificaciones = null;
+        _tareaPolling = null;
+    }
+
+    private async Task EjecutarPollingAsync(PeriodicTimer timer, CancellationToken token)
+    {
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (EsPantallaEspecial || !await AuthService.EsAdministradorAsync())
+                {
+                    _esAdmin = false;
+                    _rightDrawerOpen = false;
+                    _menuAdminAbierto = false;
+                    ResetearDatosUsuario();
+                    DetenerPollingNotificaciones();
+                    await InvokeAsync(StateHasChanged);
+                    break;
+                }
+
+                var sesionValida = await CargarNotificaciones(mostrarSpinner: false);
+                if (!sesionValida || EsPantallaEspecial)
+                {
+                    DetenerPollingNotificaciones();
+                    break;
+                }
+
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelación normal al detener el polling o destruir el componente
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error en polling de notificaciones: {ex.Message}");
+        }
+    }
+
+    private async Task<bool> CargarNotificaciones(bool mostrarSpinner = true)
+    {
+        try
+        {
+            var token = await AuthService.ObtenerTokenAsync();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return false;
+            }
+
+            if (mostrarSpinner)
+                _cargandoNotificaciones = true;
+
+            var lista = await Http.GetFromJsonAsync<List<NotificacionResponse>>("api/notificaciones") ?? new();
+            _notificaciones = lista;
+            return true;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            return false;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"Error al cargar notificaciones en el Layout: {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (mostrarSpinner)
+                _cargandoNotificaciones = false;
         }
     }
 
-    private void ToggleDrawer()
+    private void MarcarComoLeidaEnMemoria(NotificacionResponse noti)
     {
-        _drawerOpen = !_drawerOpen;
+        var index = _notificaciones.FindIndex(n => n.NotificacionId == noti.NotificacionId);
+        if (index >= 0)
+        {
+            _notificaciones[index] = noti with { Leido = true };
+        }
     }
 
-    private void ToggleRightDrawer()
+    private async Task MarcarUnaComoLeida(NotificacionResponse noti)
     {
+        try
+        {
+            _limpiandoNotificaciones = true;
+            var request = new HttpRequestMessage(HttpMethod.Patch, $"api/notificaciones/{noti.NotificacionId}/leer");
+            var response = await Http.SendAsync(request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                MarcarComoLeidaEnMemoria(noti);
+            }
+            else
+            {
+                Snackbar.Add("No se pudo marcar la notificación como leída.", Severity.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al actualizar notificación: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _limpiandoNotificaciones = false;
+        }
+    }
+
+    private async Task MarcarTodasComoLeidas()
+    {
+        var pendientes = NotificacionesSinLeer.ToList();
+        if (!pendientes.Any()) return;
+
+        try
+        {
+            _limpiandoNotificaciones = true;
+            int marcadas = 0;
+
+            foreach (var noti in pendientes)
+            {
+                var request = new HttpRequestMessage(HttpMethod.Patch, $"api/notificaciones/{noti.NotificacionId}/leer");
+                var response = await Http.SendAsync(request);
+                if (response.IsSuccessStatusCode)
+                {
+                    MarcarComoLeidaEnMemoria(noti);
+                    marcadas++;
+                }
+            }
+
+            if (marcadas > 0)
+            {
+                Snackbar.Add($"Se marcaron {marcadas} notificación(es) como leídas.", Severity.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al limpiar notificaciones: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _limpiandoNotificaciones = false;
+        }
+    }
+
+    private async Task CerrarSesion()
+    {
+        _menuAdminAbierto = false;
+        _rightDrawerOpen = false;
+        ResetearDatosUsuario();
+        DetenerPollingNotificaciones();
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+    }
+
+    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
+
+    private async Task ToggleRightDrawer()
+    {
+        if (!_esAdmin) return;
+
         _rightDrawerOpen = !_rightDrawerOpen;
+        if (_rightDrawerOpen)
+        {
+            await CargarNotificaciones(mostrarSpinner: !_notificaciones.Any());
+        }
+    }
+
+    private void ToggleMenuAdmin()
+    {
+        if (!_esAdmin) return;
+        _menuAdminAbierto = !_menuAdminAbierto;
+    }
+
+    private void CerrarMenuAdmin() => _menuAdminAbierto = false;
+
+    public async ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        DetenerPollingNotificaciones();
+
+        if (_tareaPolling is not null)
+        {
+            try
+            {
+                await _tareaPolling;
+            }
+            catch
+            {
+            }
+        }
+
+        _ctsNotificaciones?.Dispose();
     }
 }
