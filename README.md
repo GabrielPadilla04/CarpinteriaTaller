@@ -13,21 +13,25 @@ Clientes y Accesos: Control de cartera de clientes y autenticación robusta basa
 Auditoría y Notificaciones: Registro automático de acciones mediante bitácora interna y sistema de notificaciones para los usuarios del taller.
 
 💻 Tecnologías y Stack
-Backend (Carpinteria.API)
+
+## Backend (Carpinteria.API)
+
 Lenguaje: C# (.NET Core / ASP.NET Web API)
 
-Base de Datos: MySQL / Entity Framework Core
+## Base de Datos: MySQL / Entity Framework Core
 
 Seguridad: Autenticación JWT y roles de usuario.
 
 Servicios: Bitácoras, notificaciones y control de transacciones de base de datos.
 
-Frontend Web (FrontendCarpinteriaWeb)
+## Frontend Web (FrontendCarpinteriaWeb)
+
 Framework: Blazor / ASP.NET Core con componentes de interfaz modernos.
 
 Diseño: Bootstrap / MudBlazor para la interfaz administrativa y modales de gestión de materiales/categorías.
 
-Frontend Móvil (FrontendCarpinteria / .NET MAUI Blazor Hybrid)
+## Frontend Móvil (FrontendCarpinteria / .NET MAUI Blazor Hybrid)
+
 Plataforma: Aplicación híbrida orientada a dispositivos móviles (Android).
 
 Interfaz: MudBlazor Mobile adaptado con navegación inferior fluida y grillas responsivas para consulta rápida en el taller.
@@ -45,4 +49,8 @@ Frontends: Configurar la URL base del cliente HTTP (HttpClient) para que apunte 
 
 ### Diagrama ER
 
-<img width="2575" height="1845" alt="Diagrama ER Diciembre Carpinteria" src="https://github.com/user-attachments/assets/986f4ac5-2995-4b63-9c3d-194408568b3a" />
+<img width="2202" height="1683" alt="Diagrama Entidad Relacion" src="https://github.com/user-attachments/assets/e9614002-2a30-47ba-b00d-cc3ae1cb7a96" />
+
+### Diagrama Casos de usos
+
+<img width="3480" height="3938" alt="Diagrama caso de uso" src="https://github.com/user-attachments/assets/ebef4b27-0033-4f7c-ac8b-569f763db5ee" />
