@@ -1,10 +1,10 @@
-using TP5_Servicios_API_REST.Data;
-using TP5_Servicios_API_REST.Excepciones;
-using TP5_Servicios_API_REST.Models;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using TP5_Servicios_API_REST.Data;
 using TP5_Servicios_API_REST.DTOs.CategoriaMaterial.Request;
 using TP5_Servicios_API_REST.DTOs.CategoriaMaterial.Response;
+using TP5_Servicios_API_REST.Excepciones;
+using TP5_Servicios_API_REST.Models;
 
 namespace TP5_Servicios_API_REST.Services
 {
@@ -46,7 +46,7 @@ namespace TP5_Servicios_API_REST.Services
             try
             {
                 return await _context.CategoriasMaterial
-                    .Skip((page - 1) * pageSize) // Corregido el parámetro de paginación
+                    .Skip((page - 1) * pageSize)
                     .Take(pageSize)
                     .Select(c => new CategoriaMaterialResponse(c.CategoriaId, c.NombreCategoria))
                     .ToListAsync();
@@ -81,35 +81,36 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
+                string nombreLimpio = dto.NombreCategoria.Trim();
+
                 bool existe = await _context.CategoriasMaterial
-                    .AnyAsync(c => c.NombreCategoria.ToLower() == dto.NombreCategoria.ToLower());
+                    .AnyAsync(c => c.NombreCategoria.ToLower() == nombreLimpio.ToLower());
 
                 if (existe)
                 {
-                    throw new RecursoExistenteException($"Ya existe una categoría con el nombre '{dto.NombreCategoria}'.");
+                    throw new RecursoExistenteException($"Ya existe una categoría con el nombre '{nombreLimpio}'.");
                 }
 
                 CategoriaMaterial nuevaCategoria = new CategoriaMaterial
                 {
-                    NombreCategoria = dto.NombreCategoria
+                    NombreCategoria = nombreLimpio
                 };
 
                 _context.CategoriasMaterial.Add(nuevaCategoria);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se creó la categoría de material '{dto.NombreCategoria}' (ID {nuevaCategoria.CategoriaId})",
+                    accion: $"Se creó la categoría de material '{nombreLimpio}'.",
                     modulo: "CategoriasMaterial"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Categoría Creada",
-                    mensaje: $"Creaste la categoría de material '{dto.NombreCategoria}'."
+                    mensaje: $"Creaste la categoría de material '{nombreLimpio}'."
                 );
 
                 return new CategoriaMaterialResponse(nuevaCategoria.CategoriaId, nuevaCategoria.NombreCategoria);
@@ -132,32 +133,39 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró la categoría de material con ID {id}.");
                 }
 
+                string nombreNuevo = dto.NombreCategoria.Trim();
+
                 bool nombreOcupado = await _context.CategoriasMaterial
-                    .AnyAsync(c => c.NombreCategoria.ToLower() == dto.NombreCategoria.ToLower() && c.CategoriaId != id);
+                    .AnyAsync(c => c.NombreCategoria.ToLower() == nombreNuevo.ToLower() && c.CategoriaId != id);
 
                 if (nombreOcupado)
                 {
-                    throw new RecursoExistenteException($"Ya existe otra categoría con el nombre '{dto.NombreCategoria}'.");
+                    throw new RecursoExistenteException($"Ya existe otra categoría con el nombre '{nombreNuevo}'.");
                 }
 
-                categoria.NombreCategoria = dto.NombreCategoria;
+                string nombreAnterior = categoria.NombreCategoria;
+
+                categoria.NombreCategoria = nombreNuevo;
 
                 _context.CategoriasMaterial.Update(categoria);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                string detalleCambio = !string.Equals(nombreAnterior, nombreNuevo, StringComparison.OrdinalIgnoreCase)
+                    ? $"Se actualizó la categoría de material de '{nombreAnterior}' a '{nombreNuevo}'."
+                    : $"Se actualizó la categoría de material '{nombreNuevo}'.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó la categoría de material ID {id} a '{dto.NombreCategoria}'",
+                    accion: detalleCambio,
                     modulo: "CategoriasMaterial"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Categoría Actualizada",
-                    mensaje: $"Actualizaste la categoría a '{dto.NombreCategoria}'."
+                    mensaje: detalleCambio
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -179,7 +187,6 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró la categoría de material con ID {id}.");
                 }
 
-                // VALIDACIÓN: Verificamos si hay materiales que utilicen esta categoría antes de borrar
                 bool tieneMateriales = await _context.Materiales.AnyAsync(m => m.CategoriaId == id);
                 if (tieneMateriales)
                 {
@@ -191,12 +198,11 @@ namespace TP5_Servicios_API_REST.Services
                 _context.CategoriasMaterial.Remove(categoria);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se eliminó la categoría de material '{nombreCategoria}' (ID {id})",
+                    accion: $"Se eliminó la categoría de material '{nombreCategoria}'.",
                     modulo: "CategoriasMaterial"
                 );
 

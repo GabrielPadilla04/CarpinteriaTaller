@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace TP5_Servicios_API_REST.Models
 {
-    [Table("proveedores")] // O el nombre exacto de tu tabla en MariaDB
+    [Table("proveedores")]
     public class Proveedor
     {
         [Key]

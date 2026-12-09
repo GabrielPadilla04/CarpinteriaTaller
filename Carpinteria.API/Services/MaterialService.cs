@@ -3,7 +3,6 @@ using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using TP5_Servicios_API_REST.Data;
 using TP5_Servicios_API_REST.DTOs.Material.Request;
-using Carpinteria.API.DTOs.Material.Response;
 using TP5_Servicios_API_REST.Excepciones;
 using TP5_Servicios_API_REST.Models;
 
@@ -28,7 +27,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -52,13 +50,14 @@ namespace TP5_Servicios_API_REST.Services
                     .Take(pageSize)
                     .Select(m => new MaterialListadoResponse(
                         m.MaterialId,
-                        m.CategoriaId, // <--- Incluido para resolver el filtrado por ID si se requiere
+                        m.CategoriaId,
                         m.MarcaProveedor,
                         m.NombreColorDiseno,
                         m.Acabado,
                         m.EspesorDisponible,
                         m.CategoriaMaterial != null ? m.CategoriaMaterial.NombreCategoria : "Sin categoría",
-                        m.ImagenUrl)) // <--- Mapeo de la imagen
+                        m.ImagenUrl,
+                        m.Stock))
                     .ToListAsync();
             }
             catch (Exception ex)
@@ -88,7 +87,8 @@ namespace TP5_Servicios_API_REST.Services
                     material.NombreColorDiseno,
                     material.Acabado,
                     material.EspesorDisponible,
-                    material.ImagenUrl); // <--- Mapeo de la imagen
+                    material.ImagenUrl,
+                    material.Stock);
             }
             catch (RecursoNoExisteException) { throw; }
             catch (Exception ex)
@@ -101,42 +101,44 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                // Validar que la categoría de material asignada realmente exista
-                bool categoriaExiste = await _context.CategoriasMaterial.AnyAsync(c => c.CategoriaId == dto.CategoriaId);
-                if (!categoriaExiste)
+                var categoria = await _context.CategoriasMaterial.FirstOrDefaultAsync(c => c.CategoriaId == dto.CategoriaId);
+                if (categoria == null)
                 {
                     throw new RecursoNoExisteException($"La categoría de material con ID {dto.CategoriaId} no existe.");
                 }
 
+                string nombreLimpio = dto.NombreColorDiseno.Trim();
+                string marcaLimpia = dto.MarcaProveedor.Trim();
+
                 Material nuevoMaterial = new Material
                 {
                     CategoriaId = dto.CategoriaId,
-                    MarcaProveedor = dto.MarcaProveedor,
-                    NombreColorDiseno = dto.NombreColorDiseno,
-                    Acabado = dto.Acabado,
-                    EspesorDisponible = dto.EspesorDisponible,
-                    ImagenUrl = dto.ImagenUrl // <--- Asignación de la imagen
+                    MarcaProveedor = marcaLimpia,
+                    NombreColorDiseno = nombreLimpio,
+                    Acabado = dto.Acabado?.Trim(),
+                    EspesorDisponible = dto.EspesorDisponible?.Trim(),
+                    ImagenUrl = dto.ImagenUrl?.Trim()
                 };
 
                 _context.Materiales.Add(nuevoMaterial);
                 await _context.SaveChangesAsync();
 
-                // Cargar la relación para devolver el nombre de la categoría
-                await _context.Entry(nuevoMaterial).Reference(m => m.CategoriaMaterial!).LoadAsync();
-
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                var extra = new List<string> { $"marca '{marcaLimpia}'", $"categoría '{categoria.NombreCategoria}'" };
+                if (!string.IsNullOrWhiteSpace(nuevoMaterial.Acabado)) extra.Add($"acabado '{nuevoMaterial.Acabado}'");
+                if (!string.IsNullOrWhiteSpace(nuevoMaterial.EspesorDisponible)) extra.Add($"espesor '{nuevoMaterial.EspesorDisponible}'");
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se creó el material '{dto.NombreColorDiseno}' de {dto.MarcaProveedor} (ID {nuevoMaterial.MaterialId})",
+                    accion: $"Se creó el material '{nombreLimpio}' ({string.Join(", ", extra)}).",
                     modulo: "Materiales"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Material Creado",
-                    mensaje: $"Creaste el material '{dto.NombreColorDiseno}' de {dto.MarcaProveedor}."
+                    mensaje: $"Creaste el material '{nombreLimpio}' de {marcaLimpia}."
                 );
 
                 return new MaterialListadoResponse(
@@ -146,8 +148,9 @@ namespace TP5_Servicios_API_REST.Services
                     nuevoMaterial.NombreColorDiseno,
                     nuevoMaterial.Acabado,
                     nuevoMaterial.EspesorDisponible,
-                    nuevoMaterial.CategoriaMaterial?.NombreCategoria,
-                    nuevoMaterial.ImagenUrl);
+                    categoria.NombreCategoria,
+                    nuevoMaterial.ImagenUrl,
+                    nuevoMaterial.Stock);
             }
             catch (RecursoNoExisteException) { throw; }
             catch (DbUpdateException ex)
@@ -165,45 +168,80 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                var material = await _context.Materiales.FindAsync(id);
+                var material = await _context.Materiales
+                    .Include(m => m.CategoriaMaterial)
+                    .FirstOrDefaultAsync(m => m.MaterialId == id);
 
                 if (material == null)
                 {
                     throw new RecursoNoExisteException($"No se encontró el material con ID {id}.");
                 }
 
+                string categoriaAnterior = material.CategoriaMaterial?.NombreCategoria ?? $"Categoría #{material.CategoriaId}";
+                string categoriaNueva = categoriaAnterior;
+
                 if (material.CategoriaId != dto.CategoriaId)
                 {
-                    bool categoriaExiste = await _context.CategoriasMaterial.AnyAsync(c => c.CategoriaId == dto.CategoriaId);
-                    if (!categoriaExiste)
+                    var catNueva = await _context.CategoriasMaterial.FirstOrDefaultAsync(c => c.CategoriaId == dto.CategoriaId);
+                    if (catNueva == null)
                     {
                         throw new RecursoNoExisteException($"La nueva categoría con ID {dto.CategoriaId} no existe.");
                     }
+                    categoriaNueva = catNueva.NombreCategoria;
                 }
 
+                string nombreAnterior = material.NombreColorDiseno;
+                string marcaAnterior = material.MarcaProveedor;
+                string acabadoAnterior = material.Acabado ?? string.Empty;
+                string espesorAnterior = material.EspesorDisponible ?? string.Empty;
+                string imagenAnterior = material.ImagenUrl ?? string.Empty;
+
+                string nombreNuevo = dto.NombreColorDiseno.Trim();
+                string marcaNueva = dto.MarcaProveedor.Trim();
+                string? acabadoNuevo = dto.Acabado?.Trim();
+                string? espesorNuevo = dto.EspesorDisponible?.Trim();
+                string? imagenNueva = dto.ImagenUrl?.Trim();
+
+                var cambios = new List<string>();
+                if (!string.Equals(nombreAnterior, nombreNuevo, StringComparison.Ordinal))
+                    cambios.Add($"nombre de '{nombreAnterior}' a '{nombreNuevo}'");
+                if (!string.Equals(marcaAnterior, marcaNueva, StringComparison.Ordinal))
+                    cambios.Add($"marca de '{marcaAnterior}' a '{marcaNueva}'");
+                if (material.CategoriaId != dto.CategoriaId)
+                    cambios.Add($"categoría de '{categoriaAnterior}' a '{categoriaNueva}'");
+                if (!string.Equals(acabadoAnterior, acabadoNuevo ?? string.Empty, StringComparison.Ordinal))
+                    cambios.Add($"acabado de '{(string.IsNullOrWhiteSpace(acabadoAnterior) ? "-" : acabadoAnterior)}' a '{(string.IsNullOrWhiteSpace(acabadoNuevo) ? "-" : acabadoNuevo)}'");
+                if (!string.Equals(espesorAnterior, espesorNuevo ?? string.Empty, StringComparison.Ordinal))
+                    cambios.Add($"espesor de '{(string.IsNullOrWhiteSpace(espesorAnterior) ? "-" : espesorAnterior)}' a '{(string.IsNullOrWhiteSpace(espesorNuevo) ? "-" : espesorNuevo)}'");
+                if (!string.Equals(imagenAnterior, imagenNueva ?? string.Empty, StringComparison.Ordinal))
+                    cambios.Add("imagen actualizada");
+
                 material.CategoriaId = dto.CategoriaId;
-                material.MarcaProveedor = dto.MarcaProveedor;
-                material.NombreColorDiseno = dto.NombreColorDiseno;
-                material.Acabado = dto.Acabado;
-                material.EspesorDisponible = dto.EspesorDisponible;
-                material.ImagenUrl = dto.ImagenUrl; // <--- Actualización de la imagen
+                material.MarcaProveedor = marcaNueva;
+                material.NombreColorDiseno = nombreNuevo;
+                material.Acabado = acabadoNuevo;
+                material.EspesorDisponible = espesorNuevo;
+                material.ImagenUrl = imagenNueva;
 
                 _context.Materiales.Update(material);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                string accionBitacora = cambios.Count > 0
+                    ? $"Se actualizó el material '{nombreNuevo}': {string.Join("; ", cambios)}."
+                    : $"Se actualizó el material '{nombreNuevo}' sin cambios en sus datos.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó el material ID {id} ('{dto.NombreColorDiseno}')",
+                    accion: accionBitacora,
                     modulo: "Materiales"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Material Actualizado",
-                    mensaje: $"Actualizaste el material '{dto.NombreColorDiseno}'."
+                    mensaje: $"Actualizaste el material '{nombreNuevo}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -229,7 +267,6 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró el material con ID {id}.");
                 }
 
-                // VALIDACIÓN: Verificar si el material está siendo utilizado en proyectos activos (tabla intermedia proyectos_materiales)
                 bool estaEnProyectos = await _context.ProyectosMateriales.AnyAsync(pm => pm.MaterialId == id);
                 if (estaEnProyectos)
                 {
@@ -241,12 +278,11 @@ namespace TP5_Servicios_API_REST.Services
                 _context.Materiales.Remove(material);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se eliminó el material '{nombreMaterial}' (ID {id})",
+                    accion: $"Se eliminó el material '{nombreMaterial}'.",
                     modulo: "Materiales"
                 );
 

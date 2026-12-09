@@ -1,10 +1,10 @@
-using TP5_Servicios_API_REST.Data;
-using TP5_Servicios_API_REST.Excepciones;
-using TP5_Servicios_API_REST.Models;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using TP5_Servicios_API_REST.Data;
 using TP5_Servicios_API_REST.DTOs.Cliente.Request;
 using TP5_Servicios_API_REST.DTOs.Cliente.Response;
+using TP5_Servicios_API_REST.Excepciones;
+using TP5_Servicios_API_REST.Models;
 
 namespace TP5_Servicios_API_REST.Services
 {
@@ -27,7 +27,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -46,7 +45,7 @@ namespace TP5_Servicios_API_REST.Services
             try
             {
                 return await _context.Clientes
-                    .Skip((page - 1) * pageSize) // Corregido el parámetro de paginación
+                    .Skip((page - 1) * pageSize)
                     .Take(pageSize)
                     .Select(c => new ClienteResponse(c.ClienteId, c.NombreApellido, c.Telefono, c.DireccionObra))
                     .ToListAsync();
@@ -81,29 +80,37 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
+                string nombreLimpio = dto.NombreApellido.Trim();
+                string telefonoLimpio = (dto.Telefono ?? string.Empty).Trim();
+                string direccionLimpia = (dto.DireccionObra ?? string.Empty).Trim();
+
                 Cliente nuevoCliente = new Cliente
                 {
-                    NombreApellido = dto.NombreApellido,
-                    Telefono = dto.Telefono,
-                    DireccionObra = dto.DireccionObra
+                    NombreApellido = nombreLimpio,
+                    Telefono = telefonoLimpio,
+                    DireccionObra = direccionLimpia
                 };
 
                 _context.Clientes.Add(nuevoCliente);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                var extra = new List<string>();
+                if (!string.IsNullOrWhiteSpace(telefonoLimpio)) extra.Add($"tel: '{telefonoLimpio}'");
+                if (!string.IsNullOrWhiteSpace(direccionLimpia)) extra.Add($"obra: '{direccionLimpia}'");
+                string detalleExtra = extra.Count > 0 ? $" ({string.Join(", ", extra)})" : string.Empty;
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se registró el cliente '{dto.NombreApellido}' (ID {nuevoCliente.ClienteId})",
+                    accion: $"Se registró el cliente '{nombreLimpio}'{detalleExtra}.",
                     modulo: "Clientes"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Cliente Registrado",
-                    mensaje: $"Registraste al cliente '{dto.NombreApellido}' exitosamente."
+                    mensaje: $"Registraste al cliente '{nombreLimpio}' exitosamente."
                 );
 
                 return new ClienteResponse(nuevoCliente.ClienteId, nuevoCliente.NombreApellido, nuevoCliente.Telefono, nuevoCliente.DireccionObra);
@@ -125,26 +132,45 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró el cliente con ID {id}.");
                 }
 
-                cliente.NombreApellido = dto.NombreApellido;
-                cliente.Telefono = dto.Telefono;
-                cliente.DireccionObra = dto.DireccionObra;
+                string nombreAnterior = cliente.NombreApellido;
+                string telefonoAnterior = cliente.Telefono ?? string.Empty;
+                string direccionAnterior = cliente.DireccionObra ?? string.Empty;
+
+                string nombreNuevo = dto.NombreApellido.Trim();
+                string telefonoNuevo = (dto.Telefono ?? string.Empty).Trim();
+                string direccionNueva = (dto.DireccionObra ?? string.Empty).Trim();
+
+                var cambios = new List<string>();
+                if (!string.Equals(nombreAnterior, nombreNuevo, StringComparison.Ordinal))
+                    cambios.Add($"nombre de '{nombreAnterior}' a '{nombreNuevo}'");
+                if (!string.Equals(telefonoAnterior, telefonoNuevo, StringComparison.Ordinal))
+                    cambios.Add($"teléfono de '{telefonoAnterior}' a '{telefonoNuevo}'");
+                if (!string.Equals(direccionAnterior, direccionNueva, StringComparison.Ordinal))
+                    cambios.Add($"dirección de obra de '{direccionAnterior}' a '{direccionNueva}'");
+
+                cliente.NombreApellido = nombreNuevo;
+                cliente.Telefono = telefonoNuevo;
+                cliente.DireccionObra = direccionNueva;
 
                 _context.Clientes.Update(cliente);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                string accionBitacora = cambios.Count > 0
+                    ? $"Se actualizó el cliente '{nombreNuevo}': {string.Join("; ", cambios)}."
+                    : $"Se actualizó el cliente '{nombreNuevo}' sin cambios en sus datos.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó la información del cliente ID {id} ('{dto.NombreApellido}')",
+                    accion: accionBitacora,
                     modulo: "Clientes"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Cliente Actualizado",
-                    mensaje: $"Actualizaste los datos del cliente '{dto.NombreApellido}'."
+                    mensaje: $"Actualizaste los datos del cliente '{nombreNuevo}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -165,7 +191,6 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró el cliente con ID {id}.");
                 }
 
-                // VALIDACIÓN: Verificamos si el cliente tiene proyectos de carpintería asociados
                 bool tieneProyectos = await _context.Proyectos.AnyAsync(p => p.ClienteId == id);
                 if (tieneProyectos)
                 {
@@ -177,12 +202,11 @@ namespace TP5_Servicios_API_REST.Services
                 _context.Clientes.Remove(cliente);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se eliminó al cliente '{nombreCliente}' (ID {id})",
+                    accion: $"Se eliminó al cliente '{nombreCliente}'.",
                     modulo: "Clientes"
                 );
 

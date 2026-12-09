@@ -7,6 +7,8 @@ namespace FrontendCarpinteriaWeb.DTOs.VisitaEntrega.Response
         string TipoEvento,
         DateOnly Fecha,
         TimeOnly HoraInicio,
-        TimeOnly HoraFin
+        TimeOnly HoraFin,
+        bool? Concretada = null,
+        string? MotivoNoConcretada = null
     );
 }

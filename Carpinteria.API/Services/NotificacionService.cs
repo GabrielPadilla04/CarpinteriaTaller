@@ -26,7 +26,7 @@ namespace TP5_Servicios_API_REST.Services
                     Titulo = titulo,
                     Mensaje = mensaje,
                     Leido = false,
-                    FechaHora = DateTime.Now
+                    FechaHora = DateTime.UtcNow
                 };
 
                 _context.Notificaciones.Add(notificacion);

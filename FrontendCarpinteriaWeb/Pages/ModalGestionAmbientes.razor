@@ -1,0 +1,457 @@
+﻿@using System.Net.Http.Headers
+@using System.Text.Json
+@using FrontendCarpinteriaWeb.DTOs.Proyecto.Response
+@using FrontendCarpinteriaWeb.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        <div class="p-3 rounded-3 bg-light border mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="small fw-semibold text-dark">Ambientes registrados</span>
+                @if (_cargando)
+                {
+                    <span class="small text-muted">Actualizando...</span>
+                }
+            </div>
+
+            @if (_ambientes.Count == 0 && !_cargando)
+            {
+                <div class="small text-muted">Todavía no hay ambientes cargados.</div>
+            }
+            else
+            {
+                <div class="d-flex flex-column gap-1 mb-3" style="max-height: 210px; overflow-y: auto;">
+                    @foreach (var amb in _ambientes)
+                    {
+                        int cantMediciones = _medicionesPorAmbiente.TryGetValue(amb.Id, out var c) ? c : 0;
+                        bool tieneMediciones = cantMediciones > 0;
+                        bool editando = _editandoId == amb.Id;
+
+                        <div class="d-flex justify-content-between align-items-center gap-2 bg-white border rounded-2 px-2 py-1 @(editando ? "border-dark" : "")">
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <span class="fw-semibold small text-dark">@amb.Nombre</span>
+                                @if (tieneMediciones)
+                                {
+                                    <span class="small text-muted" title="Tiene mediciones en algún proyecto; no se puede eliminar">
+                                        🔒 @cantMediciones medición(es)
+                                    </span>
+                                }
+                                else
+                                {
+                                    <span class="small text-muted">Sin mediciones</span>
+                                }
+                            </div>
+
+                            <div class="d-flex align-items-center gap-1 flex-nowrap">
+                                <button type="button"
+                                        class="btn btn-outline-dark btn-sm py-0 px-2 rounded-2"
+                                        style="font-size: 0.75rem;"
+                                        disabled="@_guardando"
+                                        @onclick="@(() => IniciarEdicion(amb))">
+                                    Editar
+                                </button>
+
+                                <button type="button"
+                                        class="btn btn-sm py-0 px-2 rounded-2 @(tieneMediciones ? "btn-outline-secondary" : "btn-outline-danger")"
+                                        style="font-size: 0.75rem;"
+                                        title="@(tieneMediciones ? $"No se puede eliminar: tiene {cantMediciones} medición(es) asignada(s)" : "Eliminar ambiente")"
+                                        disabled="@_guardando"
+                                        @onclick="@(() => IntentarEliminar(amb, cantMediciones))">
+                                    @(tieneMediciones ? "🔒" : "Eliminar")
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (_editandoId == 0)
+            {
+                <div class="small fw-semibold text-dark mb-2">Sugerencias rápidas</div>
+                <div class="d-flex flex-wrap gap-1">
+                    @foreach (var sugerencia in AmbientesBase)
+                    {
+                        bool seleccionado = Normalizar(_nombre) == Normalizar(sugerencia);
+                        <button type="button"
+                                class="btn btn-sm rounded-pill px-3 py-1 @(seleccionado ? "btn-dark text-white" : "btn-outline-dark bg-white")"
+                                style="font-size: 0.78rem;"
+                                disabled="@_guardando"
+                                @onclick="@(() => _nombre = sugerencia)">
+                            + @sugerencia
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+
+        @if (_editandoId == 0)
+        {
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-dark">Proyecto inicial (opcional)</label>
+                <select class="form-select form-select-sm" @bind="_proyectoIdAlta" disabled="@_guardando">
+                    <option value="0">Sin asignar a proyecto todavía</option>
+                    @foreach (var p in Proyectos)
+                    {
+                        <option value="@p.ProyectoId">@EtiquetaProyecto(p)</option>
+                    }
+                </select>
+            </div>
+        }
+
+        <div class="mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="form-label fw-semibold small text-dark m-0">
+                    @(_editandoId > 0 ? "Editar nombre del ambiente *" : "Nombre del ambiente *")
+                </label>
+                @if (_editandoId > 0)
+                {
+                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" @onclick="CancelarEdicion">
+                        Cancelar edición
+                    </button>
+                }
+            </div>
+            <input type="text"
+                   class="form-control"
+                   @bind="_nombre"
+                   @bind:event="oninput"
+                   placeholder="@(_editandoId > 0 ? "Corregí el nombre..." : "Elegí un chip o escribí un ambiente...")" />
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-2" @onclick="Cerrar" disabled="@_guardando">
+            Cerrar
+        </button>
+        <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="Guardar" disabled="@(_guardando || _cargando)">
+            @if (_guardando)
+            {
+                <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+            }
+            @(_editandoId > 0 ? "Guardar Cambios" : "Crear Ambiente")
+        </button>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private record AmbienteItem(int Id, int ProyectoId, string Nombre);
+
+    private static readonly string[] AmbientesBase =
+    {
+        "Cocina principal",
+        "Quincho",
+        "Lavadero",
+        "Living / Comedor",
+        "Dormitorio principal",
+        "Vestidor",
+        "Baño",
+        "Escritorio / Oficina"
+    };
+
+    [CascadingParameter] MudBlazor.IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public List<ProyectoListadoResponse> Proyectos { get; set; } = new();
+
+    private List<AmbienteItem> _ambientes = new();
+    private Dictionary<int, int> _medicionesPorAmbiente = new();
+    private int _editandoId = 0;
+    private int _editandoProyectoId = 0;
+    private int _proyectoIdAlta = 0;
+    private string _nombre = string.Empty;
+    private bool _cargando = false;
+    private bool _guardando = false;
+    private bool _huboCambios = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _proyectoIdAlta = Proyectos.FirstOrDefault()?.ProyectoId ?? 0;
+        await CargarDatos();
+    }
+
+    private static string EtiquetaProyecto(ProyectoListadoResponse p) =>
+        string.IsNullOrWhiteSpace(p.NombreCliente)
+            ? p.NombreProyecto
+            : $"{p.NombreProyecto} ({p.NombreCliente})";
+
+    private static string Formatear(string texto) =>
+        string.Join(" ", (texto ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static string Normalizar(string texto) =>
+        Formatear(texto).ToLowerInvariant();
+
+    private void IniciarEdicion(AmbienteItem amb)
+    {
+        _editandoId = amb.Id;
+        _editandoProyectoId = amb.ProyectoId;
+        _nombre = amb.Nombre;
+    }
+
+    private void CancelarEdicion()
+    {
+        _editandoId = 0;
+        _editandoProyectoId = 0;
+        _nombre = string.Empty;
+    }
+
+    private async Task<HttpRequestMessage> CrearRequest(HttpMethod method, string url)
+    {
+        var req = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return req;
+    }
+
+    private async Task CargarDatos()
+    {
+        _cargando = true;
+        try
+        {
+            await Task.WhenAll(CargarAmbientes(), CargarMediciones());
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private async Task CargarAmbientes()
+    {
+        try
+        {
+            foreach (var ruta in new[] { "api/ambientes?page=1&pageSize=200", "api/ambientes" })
+            {
+                var req = await CrearRequest(HttpMethod.Get, ruta);
+                var res = await Http.SendAsync(req);
+                if (!res.IsSuccessStatusCode) continue;
+
+                var json = await res.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+
+                var lista = new List<AmbienteItem>();
+                foreach (var item in ExtraerArray(doc.RootElement))
+                {
+                    int id = LeerInt(item, "ambienteId", "id");
+                    int pId = LeerInt(item, "proyectoId");
+                    string nombre = Formatear(LeerString(item, "nombreAmbiente", "nombre", "descripcion"));
+                    if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                        lista.Add(new AmbienteItem(id, pId, nombre));
+                }
+
+                _ambientes = lista.OrderBy(a => a.Nombre).ThenBy(a => a.Id).ToList();
+                return;
+            }
+        }
+        catch
+        {
+            _ambientes = new();
+        }
+    }
+
+    private async Task CargarMediciones()
+    {
+        try
+        {
+            var req = await CrearRequest(HttpMethod.Get, "api/mediciones");
+            var res = await Http.SendAsync(req);
+            if (!res.IsSuccessStatusCode) return;
+
+            var json = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+
+            var conteos = new Dictionary<int, int>();
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int ambId = LeerInt(item, "ambienteId");
+                if (ambId > 0)
+                    conteos[ambId] = conteos.GetValueOrDefault(ambId) + 1;
+            }
+
+            _medicionesPorAmbiente = conteos;
+        }
+        catch
+        {
+            _medicionesPorAmbiente = new();
+        }
+    }
+
+    private async Task IntentarEliminar(AmbienteItem amb, int cantMediciones)
+    {
+        if (cantMediciones > 0)
+        {
+            Snackbar.Add(
+                $"No se puede eliminar \"{amb.Nombre}\" porque tiene {cantMediciones} medición(es) asignada(s).",
+                Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+            var req = await CrearRequest(HttpMethod.Delete, $"api/ambientes/{amb.Id}");
+            var res = await Http.SendAsync(req);
+
+            if (res.IsSuccessStatusCode)
+            {
+                if (_editandoId == amb.Id) CancelarEdicion();
+                _huboCambios = true;
+                Snackbar.Add($"Ambiente \"{amb.Nombre}\" eliminado.", Severity.Info);
+                await CargarDatos();
+            }
+            else if (res.StatusCode == System.Net.HttpStatusCode.Conflict || res.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            {
+                var detalle = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se puede eliminar \"{amb.Nombre}\": {detalle}", Severity.Warning);
+                await CargarDatos();
+            }
+            else
+            {
+                var detalle = await res.Content.ReadAsStringAsync();
+                Snackbar.Add($"Error al eliminar ({(int)res.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al eliminar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private async Task Guardar()
+    {
+        var limpio = Formatear(_nombre);
+        if (string.IsNullOrWhiteSpace(limpio))
+        {
+            Snackbar.Add("Ingresá un nombre para el ambiente.", Severity.Warning);
+            return;
+        }
+
+        await CargarDatos();
+        var clave = Normalizar(limpio);
+
+        try
+        {
+            _guardando = true;
+
+            if (_editandoId > 0)
+            {
+                bool duplicado = _ambientes.Any(a =>
+                    a.Id != _editandoId &&
+                    a.ProyectoId == _editandoProyectoId &&
+                    Normalizar(a.Nombre) == clave);
+
+                if (duplicado)
+                {
+                    Snackbar.Add($"Ya existe \"{limpio}\" en ese proyecto.", Severity.Warning);
+                    return;
+                }
+
+                var payloadPut = new
+                {
+                    AmbienteId = _editandoId,
+                    ProyectoId = _editandoProyectoId,
+                    NombreAmbiente = limpio
+                };
+
+                var reqPut = await CrearRequest(HttpMethod.Put, $"api/ambientes/{_editandoId}");
+                reqPut.Content = JsonContent.Create(payloadPut);
+                var resPut = await Http.SendAsync(reqPut);
+
+                if (resPut.IsSuccessStatusCode)
+                {
+                    _huboCambios = true;
+                    CancelarEdicion();
+                    Snackbar.Add($"Ambiente actualizado a \"{limpio}\".", Severity.Success);
+                    await CargarDatos();
+                }
+                else
+                {
+                    var detalle = await resPut.Content.ReadAsStringAsync();
+                    Snackbar.Add($"No se pudo actualizar ({(int)resPut.StatusCode}): {detalle}", Severity.Error);
+                }
+                return;
+            }
+
+            if (_proyectoIdAlta > 0 && _ambientes.Any(a => a.ProyectoId == _proyectoIdAlta && Normalizar(a.Nombre) == clave))
+            {
+                Snackbar.Add($"El ambiente \"{limpio}\" ya está en ese proyecto.", Severity.Warning);
+                return;
+            }
+
+            var payloadPost = new
+            {
+                ProyectoId = _proyectoIdAlta > 0 ? (int?)_proyectoIdAlta : null,
+                NombreAmbiente = limpio
+            };
+
+            var reqPost = await CrearRequest(HttpMethod.Post, "api/ambientes");
+            reqPost.Content = JsonContent.Create(payloadPost);
+            var resPost = await Http.SendAsync(reqPost);
+
+            if (resPost.IsSuccessStatusCode)
+            {
+                _huboCambios = true;
+                _nombre = string.Empty;
+                Snackbar.Add($"Ambiente \"{limpio}\" creado.", Severity.Success);
+                await CargarDatos();
+            }
+            else if (resPost.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                Snackbar.Add($"El ambiente \"{limpio}\" ya existe.", Severity.Warning);
+                await CargarDatos();
+            }
+            else
+            {
+                var detalle = await resPost.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo crear ({(int)resPost.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al guardar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private void Cerrar()
+    {
+        if (_huboCambios) MudDialog.Close(DialogResult.Ok(true));
+        else MudDialog.Cancel();
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados" })
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+}

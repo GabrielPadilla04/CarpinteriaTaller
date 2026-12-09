@@ -1,6 +1,9 @@
 ﻿@page "/register"
+@using System.Net.Mail
 @using FrontendCarpinteriaWeb
+@using FrontendCarpinteriaWeb.DTOs.Auth
 @using FrontendCarpinteriaWeb.Services
+@inject HttpClient Http
 @inject NavigationManager Navigation
 @inject ISnackbar Snackbar
 @inject AuthService AuthService
@@ -49,13 +52,62 @@
 
                 <div class="mb-3">
                     <label class="input-label">Email</label>
-                    <MudTextField @bind-Value="registerModel.Email"
-                                  Placeholder="usuario@gmail.com"
-                                  Variant="Variant.Outlined"
-                                  Adornment="Adornment.Start"
-                                  AdornmentIcon="@Icons.Material.Filled.Email"
-                                  Class="custom-input rounded-lg" />
+                    <div class="d-flex gap-2 align-items-start">
+                        <div class="flex-grow-1">
+                            <MudTextField @bind-Value="registerModel.Email"
+                                          @bind-Value:after="OnEmailCambiado"
+                                          Placeholder="usuario@gmail.com"
+                                          Variant="Variant.Outlined"
+                                          Adornment="Adornment.Start"
+                                          AdornmentIcon="@Icons.Material.Filled.Email"
+                                          Class="custom-input rounded-lg" />
+                        </div>
+                        @if (!_emailVerificado)
+                        {
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Dark"
+                                       Class="mt-1 text-nowrap"
+                                       Disabled="@(_enviandoCodigo || _validandoCodigo || isLoading)"
+                                       OnClick="EnviarCodigoVerificacion">
+                                @(_enviandoCodigo ? "Enviando..." : (_codigoEnviado ? "Reenviar" : "Enviar código"))
+                            </MudButton>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(_errorEmail))
+                    {
+                        <div class="text-danger small mt-1">@_errorEmail</div>
+                    }
+                    else if (_emailVerificado)
+                    {
+                        <div class="text-success small mt-1">Correo verificado.</div>
+                    }
+                    else if (_codigoEnviado)
+                    {
+                        <div class="text-muted small mt-1">Ingresá el código de 6 dígitos enviado a tu correo.</div>
+                    }
                 </div>
+
+                @if (_codigoEnviado && !_emailVerificado)
+                {
+                    <div class="mb-3 p-3 rounded-3 border bg-light">
+                        <label class="input-label">Código de verificación</label>
+                        <div class="d-flex gap-2 align-items-center">
+                            <MudTextField @bind-Value="_codigoOtp"
+                                          Placeholder="Ej. 560225"
+                                          MaxLength="6"
+                                          Variant="Variant.Outlined"
+                                          Margin="Margin.Dense"
+                                          Class="bg-white flex-grow-1" />
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Dark"
+                                       Disabled="@(_validandoCodigo || isLoading)"
+                                       OnClick="ConfirmarCodigoVerificacion">
+                                @(_validandoCodigo ? "Validando..." : "Confirmar")
+                            </MudButton>
+                        </div>
+                    </div>
+                }
 
                 <div class="mb-4">
                     <label class="input-label">Contraseña</label>
@@ -72,7 +124,7 @@
                            ButtonType="ButtonType.Submit"
                            Class="btn-dark-custom mb-3"
                            FullWidth="true"
-                           Disabled="isLoading">
+                           Disabled="@(isLoading || !_emailVerificado)">
                     @if (isLoading)
                     {
                         <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="text-white" />
@@ -204,6 +256,12 @@
 
 @code {
     private bool isLoading = false;
+    private bool _enviandoCodigo = false;
+    private bool _validandoCodigo = false;
+    private bool _codigoEnviado = false;
+    private bool _emailVerificado = false;
+    private string _codigoOtp = string.Empty;
+    private string _errorEmail = string.Empty;
     private RegisterRequest registerModel = new();
 
     private void VolverAlLogin()
@@ -211,11 +269,132 @@
         Navigation.NavigateTo("/");
     }
 
+    private void OnEmailCambiado()
+    {
+        _errorEmail = string.Empty;
+        _codigoEnviado = false;
+        _emailVerificado = false;
+        _codigoOtp = string.Empty;
+    }
+
+    private static bool EsEmailValido(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return false;
+        try
+        {
+            var limpio = email.Trim();
+            var addr = new MailAddress(limpio);
+            return addr.Address == limpio && addr.Host.Contains('.');
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task EnviarCodigoVerificacion()
+    {
+        var emailLimpio = (registerModel.Email ?? string.Empty).Trim();
+        if (!EsEmailValido(emailLimpio))
+        {
+            _errorEmail = "Ingresá un correo electrónico válido.";
+            return;
+        }
+
+        try
+        {
+            _enviandoCodigo = true;
+            _errorEmail = string.Empty;
+
+            var payload = new EnviarCodigoEmailDto
+            {
+                Email = emailLimpio,
+                UsuarioId = null
+            };
+
+            var response = await Http.PostAsJsonAsync("api/usuarios/enviar-codigo-email", payload);
+            if (response.IsSuccessStatusCode)
+            {
+                _codigoEnviado = true;
+                Snackbar.Add("Te enviamos un código de 6 dígitos al correo.", Severity.Info);
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                _errorEmail = string.IsNullOrWhiteSpace(detalle)
+                    ? "No se pudo enviar el código. Revisá si el correo ya está registrado."
+                    : detalle.Trim('"');
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorEmail = $"Error al enviar el código: {ex.Message}";
+        }
+        finally
+        {
+            _enviandoCodigo = false;
+        }
+    }
+
+    private async Task ConfirmarCodigoVerificacion()
+    {
+        var emailLimpio = (registerModel.Email ?? string.Empty).Trim();
+        var codigoLimpio = _codigoOtp.Trim();
+
+        if (string.IsNullOrWhiteSpace(codigoLimpio))
+        {
+            _errorEmail = "Ingresá el código de verificación.";
+            return;
+        }
+
+        try
+        {
+            _validandoCodigo = true;
+            _errorEmail = string.Empty;
+
+            var payload = new ConfirmarCodigoEmailDto
+            {
+                Email = emailLimpio,
+                CodigoOtp = codigoLimpio
+            };
+
+            var response = await Http.PostAsJsonAsync("api/usuarios/confirmar-codigo-email", payload);
+            if (response.IsSuccessStatusCode)
+            {
+                _emailVerificado = true;
+                _codigoEnviado = false;
+                Snackbar.Add("Correo verificado correctamente.", Severity.Success);
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                _errorEmail = string.IsNullOrWhiteSpace(detalle)
+                    ? "El código ingresado no es válido o expiró."
+                    : detalle.Trim('"');
+            }
+        }
+        catch (Exception ex)
+        {
+            _errorEmail = $"Error al confirmar el código: {ex.Message}";
+        }
+        finally
+        {
+            _validandoCodigo = false;
+        }
+    }
+
     private async Task HandleRegister()
     {
+        if (!_emailVerificado)
+        {
+            Snackbar.Add("Primero verificá tu correo electrónico con el código enviado.", Severity.Warning);
+            return;
+        }
+
         isLoading = true;
         try
         {
+            registerModel.Email = (registerModel.Email ?? string.Empty).Trim();
             var success = await AuthService.RegisterAsync(registerModel);
             if (success)
             {

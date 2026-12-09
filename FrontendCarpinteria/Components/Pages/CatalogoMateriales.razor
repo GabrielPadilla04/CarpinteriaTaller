@@ -1,11 +1,14 @@
 ﻿@page "/catalogo"
 @page "/catalogo-materiales"
-@inject HttpClient Http
-@inject NavigationManager Navigation
-@inject ISnackbar Snackbar
+@using System.Net
+@using System.Net.Http.Headers
+@using System.Text.Json
 @using FrontendCarpinteria.DTOs.CategoriaMaterial.Response
 @using FrontendCarpinteria.DTOs.Material.Response
-@using System.Text.Json
+@using FrontendCarpinteria.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject NavigationManager Navigation
 
 <div class="catalogo-container">
     <!-- Encabezado Oscuro -->
@@ -22,126 +25,182 @@
             </div>
         </div>
         <MudText Typo="Typo.caption" Class="text-muted-header mb-4 d-block">
-            @(vistaDetalle ? categoriaSeleccionadaNombre : "Materiales")
+            @(vistaDetalle ? categoriaSeleccionadaNombre : "Consulta de disponibilidad y stock en obra")
         </MudText>
 
         <!-- Tarjeta Blanca de Resumen Dinámica -->
         <MudPaper Elevation="0" Class="pa-4 rounded-xl card-resumen">
-            <MudText Typo="Typo.subtitle2" Class="fw-bold text-dark mb-1">
-                @(vistaDetalle ? categoriaSeleccionadaNombre : "Categorías")
-            </MudText>
-            <MudText Typo="Typo.caption" Class="text-muted-custom d-block">
-                @(vistaDetalle ? "Selección de materiales disponibles" : "Explora por tipo de material")
-            </MudText>
+            <div class="d-flex justify-space-between align-center">
+                <div>
+                    <MudText Typo="Typo.subtitle2" Class="fw-bold text-dark mb-1">
+                        @(vistaDetalle ? categoriaSeleccionadaNombre : "Categorías")
+                    </MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom d-block">
+                        @(vistaDetalle ? "Materiales, atributos técnicos y stock disponible" : "Explora por tipo de material")
+                    </MudText>
+                </div>
+                <div class="text-right">
+                    <MudText Typo="Typo.caption" Class="text-muted-custom d-block">Disponibles</MudText>
+                    <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark">
+                        @(vistaDetalle ? MaterialesFiltrados.Count() : categorias.Count)
+                    </MudText>
+                </div>
+            </div>
         </MudPaper>
     </div>
 
     <!-- Contenido Principal -->
     <div class="listado-section px-4 mt-4">
+        <div class="mb-3">
+            <MudTextField T="string"
+                          @bind-Value="_filtroBusqueda"
+                          Placeholder="@(vistaDetalle ? "Buscar material, marca o atributo..." : "Buscar categoría...")"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          Clearable="true"
+                          Class="bg-white rounded-lg" />
+        </div>
+
         @if (cargando)
         {
             <div class="d-flex justify-center my-6">
                 <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Dark" />
             </div>
         }
-        else
+        else if (!vistaDetalle)
         {
-            @if (!vistaDetalle)
+            <!-- VISTA 1: LISTADO DE CATEGORÍAS -->
+            @if (!CategoriasFiltradas.Any())
             {
-                <!-- VISTA 1: LISTADO DE CATEGORÍAS -->
-                @if (categorias == null || !categorias.Any())
-                {
-                    <MudText Typo="Typo.body2" Class="text-muted text-center py-4">No hay categorías disponibles.</MudText>
-                }
-                else
-                {
-                    <MudStack Spacing="3">
-                        @foreach (var cat in categorias)
-                        {
-                            <MudPaper Elevation="0" Class="pa-4 categoria-card hover-card" @onclick="() => VerMaterialesPorCategoria(cat.CategoriaId, cat.NombreCategoria)">
-                                <div class="d-flex justify-space-between align-center">
-                                    <div>
-                                        <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-1">@cat.NombreCategoria</MudText>
-                                        <div class="d-flex align-center gap-1 text-link" style="color: #4f46e5; font-size: 13px; font-weight: 600;">
-                                            <span>Ver más</span>
-                                            <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Size="Size.Small" />
-                                        </div>
-                                    </div>
-                                    <div class="imagen-placeholder rounded-lg">
-                                        <MudIcon Icon="@Icons.Material.Filled.Inventory2" Size="Size.Large" Style="color: #9ca3af;" />
-                                    </div>
-                                </div>
-                            </MudPaper>
-                        }
-                    </MudStack>
-                }
+                <MudText Typo="Typo.body2" Class="text-muted text-center py-4">
+                    @(categorias.Any() ? "No hay categorías que coincidan con la búsqueda." : "No hay categorías disponibles.")
+                </MudText>
             }
             else
             {
-                <!-- VISTA 2: GRILLA DE MATERIALES FILTRADOS POR NOMBRE DE CATEGORÍA -->
-                @if (MaterialesDeCategoriaActual == null || !MaterialesDeCategoriaActual.Any())
-                {
-                    <div class="text-center py-5">
-                        <MudText Typo="Typo.body2" Class="text-muted">No hay materiales registrados en esta categoría.</MudText>
-                    </div>
-                }
-                else
-                {
-                    <div class="grid-materiales">
-                        @foreach (var mat in MaterialesDeCategoriaActual)
-                        {
-                            <MudPaper Elevation="0" Class="pa-3 material-card d-flex flex-column justify-space-between">
-                                <!-- Contenedor de la imagen del material -->
-                                <div class="material-img-box rounded-lg mb-2 d-flex align-center justify-center overflow-hidden">
-                                    @if (!string.IsNullOrWhiteSpace(mat.ImagenUrl))
-                                    {
-                                        <img src="@mat.ImagenUrl" alt="@mat.NombreColorDiseno" style="width: 100%; height: 100%; object-fit: cover;" />
-                                    }
-                                    else
-                                    {
-                                        <MudIcon Icon="@Icons.Material.Filled.Texture" Size="Size.Large" Style="color: #9ca3af;" />
-                                    }
-                                </div>
+                <MudStack Spacing="3">
+                    @foreach (var cat in CategoriasFiltradas)
+                    {
+                        var cantMatCat = materiales.Count(m =>
+                            (m.CategoriaId > 0 && m.CategoriaId == cat.CategoriaId) ||
+                            (!string.IsNullOrWhiteSpace(m.NombreCategoria) && m.NombreCategoria.Equals(cat.NombreCategoria, StringComparison.OrdinalIgnoreCase)));
+
+                        <MudPaper Elevation="0" Class="pa-4 categoria-card hover-card" @onclick="() => VerMaterialesPorCategoria(cat.CategoriaId, cat.NombreCategoria)">
+                            <div class="d-flex justify-space-between align-center">
                                 <div>
-                                    <MudText Typo="Typo.body2" Class="fw-bold text-dark" Style="font-size: 13px; line-height: 1.2;">
-                                        @mat.NombreColorDiseno
-                                    </MudText>
-                                    <MudText Typo="Typo.caption" Class="text-muted-custom">
-                                        @mat.MarcaProveedor
+                                    <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-1">@cat.NombreCategoria</MudText>
+                                    <MudText Typo="Typo.caption" Class="text-muted-custom d-block mb-2">@cantMatCat ítem(s)</MudText>
+                                    <div class="d-flex align-center gap-1 text-link" style="color: #4f46e5; font-size: 13px; font-weight: 600;">
+                                        <span>Ver más</span>
+                                        <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Size="Size.Small" />
+                                    </div>
+                                </div>
+                                <div class="imagen-placeholder rounded-lg">
+                                    <MudIcon Icon="@Icons.Material.Filled.Inventory2" Size="Size.Large" Style="color: #9ca3af;" />
+                                </div>
+                            </div>
+                        </MudPaper>
+                    }
+                </MudStack>
+            }
+        }
+        else
+        {
+            <!-- VISTA 2: GRILLA DE MATERIALES FILTRADOS POR CATEGORÍA -->
+            @if (!MaterialesFiltrados.Any())
+            {
+                <div class="text-center py-5">
+                    <MudText Typo="Typo.body2" Class="text-muted">
+                        @(MaterialesDeCategoriaActual.Any() ? "No hay materiales que coincidan con la búsqueda." : "No hay materiales registrados en esta categoría.")
+                    </MudText>
+                </div>
+            }
+            else
+            {
+                <div class="grid-materiales">
+                    @foreach (var item in MaterialesFiltrados)
+                    {
+                        var mat = item.Material;
+                        var tieneStock = item.Stock > 0;
+                        var imgFallida = _imagenesConError.Contains(mat.MaterialId);
+                        var mostrarImg = !string.IsNullOrWhiteSpace(mat.ImagenUrl) && !imgFallida;
+
+                        <MudPaper Elevation="0" Class="pa-3 material-card d-flex flex-column justify-space-between">
+                            <div>
+                                <div class="material-img-box rounded-lg mb-2 d-flex align-center justify-center overflow-hidden position-relative"
+                                     style="cursor: pointer;"
+                                     @onclick="@(() => AbrirImagenExpandida(mat.NombreColorDiseno, mostrarImg ? mat.ImagenUrl : null))">
+                                    @if (mostrarImg)
+                                    {
+                                        <img src="@mat.ImagenUrl"
+                                             alt=""
+                                             @onerror="@(() => MarcarImagenConError(mat.MaterialId))"
+                                             style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                                    }
+
+                                    <span class="stock-pill @(tieneStock ? "stock-ok" : "stock-out")">
+                                        @(tieneStock ? $"Stock: {item.Stock}" : "Sin stock")
+                                    </span>
+                                </div>
+
+                                <MudText Typo="Typo.body2" Class="fw-bold text-dark" Style="font-size: 13px; line-height: 1.2;">
+                                    @mat.NombreColorDiseno
+                                </MudText>
+                                <MudText Typo="Typo.caption" Class="text-muted-custom d-block">
+                                    @(string.IsNullOrWhiteSpace(mat.MarcaProveedor) ? "Sin marca/proveedor" : mat.MarcaProveedor)
+                                </MudText>
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(item.AtributosTecnicos))
+                            {
+                                <div class="atributos-box mt-2 pt-1">
+                                    <MudText Typo="Typo.caption" Class="text-muted-custom d-block text-truncate" title="@item.AtributosTecnicos">
+                                        @item.AtributosTecnicos
                                     </MudText>
                                 </div>
-                            </MudPaper>
-                        }
-                    </div>
-                }
+                            }
+                        </MudPaper>
+                    }
+                </div>
             }
         }
     </div>
 
-    <!-- Barra de Navegación Inferior Centrada (5 Íconos) -->
-    <div class="bottom-nav">
-        <!-- 1. Dashboard -->
-        <div class="nav-item" @onclick="IrAHome">
-            <MudIcon Icon="@Icons.Material.Filled.Home" Size="Size.Medium" />
+    <!-- Visor de Imagen Expandida con MudPaper + MudIconButton (Solo Nombre e Imagen) -->
+    @if (_imagenExpandida is not null)
+    {
+        <div class="visor-overlay" @onclick="CerrarImagenExpandida">
+            <MudPaper Elevation="8" Class="visor-paper" @onclick:stopPropagation="true">
+                <div class="visor-header">
+                    <MudText Typo="Typo.subtitle1" Class="fw-bold text-white text-truncate mb-0">
+                        @_imagenExpandida.Nombre
+                    </MudText>
+                    <MudIconButton Icon="@Icons.Material.Filled.Close"
+                                   Size="Size.Small"
+                                   Class="visor-close-btn"
+                                   OnClick="CerrarImagenExpandida" />
+                </div>
+
+                <div class="visor-img-frame">
+                    @if (!string.IsNullOrWhiteSpace(_imagenExpandida.ImagenUrl))
+                    {
+                        <img src="@_imagenExpandida.ImagenUrl"
+                             alt=""
+                             class="visor-img" />
+                    }
+                    else
+                    {
+                        <div class="py-10 d-flex align-center justify-center">
+                            <MudIcon Icon="@Icons.Material.Filled.Texture"
+                                     Style="font-size: 68px; color: #9ca3af;" />
+                        </div>
+                    }
+                </div>
+            </MudPaper>
         </div>
-        <!-- 2. Clientes -->
-        <div class="nav-item" @onclick="IrAClientes">
-            <MudIcon Icon="@Icons.Material.Outlined.CalendarMonth" Size="Size.Medium" />
-        </div>
-        <!-- 3. Proyectos / Taller -->
-        <div class="nav-item" @onclick="IrAProyectos">
-            <MudIcon Icon="@Icons.Material.Outlined.Assignment" Size="Size.Medium" />
-        </div>
-        <!-- 4. Relevamiento Técnico -->
-        <div class="nav-item" @onclick="IrARelevamiento">
-            <MudIcon Icon="@Icons.Material.Outlined.Receipt" Size="Size.Medium" />
-        </div>
-        <!-- 5. Catálogo (Activo aquí) -->
-        <div class="nav-item active" @onclick="IrACatalogo">
-            <MudIcon Icon="@Icons.Material.Filled.Layers" Size="Size.Medium" />
-            <div class="nav-indicator"></div>
-        </div>
-    </div>
+    }
 </div>
 
 <style>
@@ -150,7 +209,7 @@
         margin: 0 auto;
         background-color: #f4f6f9;
         min-height: 100vh;
-        padding-bottom: 90px;
+        padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px));
         box-sizing: border-box;
         font-family: inherit;
         position: relative;
@@ -158,8 +217,8 @@
 
     .header-section {
         background-color: #181c24;
-        padding: 16px 16px 24px 16px; /* Redujimos el padding superior a 16px */
-        margin-top: 0 !important; /* Forzamos cero margen arriba */
+        padding: calc(32px + env(safe-area-inset-top, 0px)) 16px 24px 16px;
+        margin-top: 0 !important;
         border-bottom-left-radius: 24px;
         border-bottom-right-radius: 24px;
     }
@@ -205,13 +264,37 @@
         background-color: #ffffff !important;
         border-radius: 14px !important;
         border: 1px solid #e5e7eb;
-        height: 185px; /* Ajustado ligeramente si necesitabas espacio para la imagen */
+        min-height: 205px;
     }
 
     .material-img-box {
         width: 100%;
         height: 90px;
         background-color: #f8f9fa;
+    }
+
+    .stock-pill {
+        position: absolute;
+        bottom: 6px;
+        right: 6px;
+        font-size: 10px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+    }
+
+    .stock-ok {
+        background-color: rgba(22, 163, 74, 0.92);
+        color: #ffffff;
+    }
+
+    .stock-out {
+        background-color: rgba(220, 38, 38, 0.92);
+        color: #ffffff;
+    }
+
+    .atributos-box {
+        border-top: 1px solid #f1f5f9;
     }
 
     .text-dark {
@@ -223,68 +306,170 @@
         font-size: 11px;
     }
 
-    /* Barra inferior fija y centrada */
-    .bottom-nav {
+    .visor-overlay {
         position: fixed;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        margin: 0 auto;
-        width: 100%;
-        max-width: 480px;
-        height: 60px;
-        background: #181c24;
+        inset: 0;
+        background-color: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(4px);
         display: flex;
-        justify-content: space-around;
         align-items: center;
-        z-index: 1000;
+        justify-content: center;
+        padding: 18px;
+        z-index: 9999;
+    }
+
+    .visor-paper {
+        width: 100%;
+        max-width: 390px;
+        background-color: #f3f4f6 !important;
+        color: #111827 !important;
+        border: 1px solid #e5e7eb !important;
+        border-radius: 18px !important;
+        padding: 10px 10px 12px 10px;
         box-sizing: border-box;
     }
 
-    .nav-item {
+    .visor-header {
         display: flex;
-        flex-direction: column;
         align-items: center;
-        justify-content: center;
-        color: #9ca3af;
-        cursor: pointer;
-        position: relative;
-        padding: 8px;
-        flex: 1;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 2px 4px 8px 4px;
     }
 
-        .nav-item.active {
-            color: #ffffff;
+        .visor-header .mud-typography {
+            color: #111827 !important;
         }
 
-    .nav-indicator {
-        position: absolute;
-        bottom: 4px;
-        width: 16px;
-        height: 2px;
-        background-color: white;
-        border-radius: 2px;
+    .visor-close-btn {
+        background-color: rgba(17, 24, 39, 0.06) !important;
+        color: #374151 !important;
+    }
+
+    .visor-img-frame {
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        background-color: #e5e7eb;
+        border-radius: 12px;
+        padding: 0;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+    }
+
+    .visor-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
     }
 </style>
 
 @code {
+    private sealed record MaterialCatalogoItem(
+        MaterialListadoResponse Material,
+        int Stock,
+        string AtributosTecnicos);
+
+    private sealed record ImagenExpandidaModelo(
+        string Nombre,
+        string? ImagenUrl);
+
     private bool cargando = true;
     private bool vistaDetalle = false;
     private int categoriaSeleccionadaId = 0;
-    private string categoriaSeleccionadaNombre = "";
+    private string categoriaSeleccionadaNombre = string.Empty;
+    private string _filtroBusqueda = string.Empty;
+    private string? _tokenActual;
+    private ImagenExpandidaModelo? _imagenExpandida;
+    private HashSet<int> _imagenesConError = new();
 
     private List<CategoriaMaterialResponse> categorias = new();
     private List<MaterialListadoResponse> materiales = new();
+    private Dictionary<int, (int Stock, string Atributos)> _metaPorMaterialId = new();
 
-    private IEnumerable<MaterialListadoResponse> MaterialesDeCategoriaActual =>
-        materiales.Where(m =>
-            (m.CategoriaId > 0 && m.CategoriaId == categoriaSeleccionadaId) ||
-            (!string.IsNullOrEmpty(m.NombreCategoria) && m.NombreCategoria.Equals(categoriaSeleccionadaNombre, StringComparison.OrdinalIgnoreCase))
-        );
+    private readonly JsonSerializerOptions _jsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private IEnumerable<CategoriaMaterialResponse> CategoriasFiltradas =>
+        string.IsNullOrWhiteSpace(_filtroBusqueda)
+            ? categorias
+            : categorias.Where(c => !string.IsNullOrWhiteSpace(c.NombreCategoria) &&
+                                    c.NombreCategoria.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<MaterialCatalogoItem> MaterialesDeCategoriaActual =>
+        materiales
+            .Where(m =>
+                (m.CategoriaId > 0 && m.CategoriaId == categoriaSeleccionadaId) ||
+                (!string.IsNullOrWhiteSpace(m.NombreCategoria) && m.NombreCategoria.Equals(categoriaSeleccionadaNombre, StringComparison.OrdinalIgnoreCase)))
+            .Select(m =>
+            {
+                _metaPorMaterialId.TryGetValue(m.MaterialId, out var meta);
+                return new MaterialCatalogoItem(m, meta.Stock, meta.Atributos);
+            });
+
+    private IEnumerable<MaterialCatalogoItem> MaterialesFiltrados =>
+        string.IsNullOrWhiteSpace(_filtroBusqueda)
+            ? MaterialesDeCategoriaActual
+            : MaterialesDeCategoriaActual.Where(x =>
+                (!string.IsNullOrWhiteSpace(x.Material.NombreColorDiseno) && x.Material.NombreColorDiseno.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(x.Material.MarcaProveedor) && x.Material.MarcaProveedor.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(x.AtributosTecnicos) && x.AtributosTecnicos.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase)));
 
     protected override async Task OnInitializedAsync()
     {
+        _tokenActual = await AuthService.ObtenerTokenAsync();
+        if (string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
         await CargarDatos();
+    }
+
+    private void MarcarImagenConError(int materialId)
+    {
+        if (materialId > 0 && _imagenesConError.Add(materialId))
+        {
+            StateHasChanged();
+        }
+    }
+
+    private void AbrirImagenExpandida(string? nombre, string? imagenUrl)
+    {
+        _imagenExpandida = new ImagenExpandidaModelo(
+            string.IsNullOrWhiteSpace(nombre) ? "Material" : nombre,
+            imagenUrl);
+    }
+
+    private void CerrarImagenExpandida()
+    {
+        _imagenExpandida = null;
+    }
+
+    private HttpRequestMessage CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (!string.IsNullOrWhiteSpace(_tokenActual))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _tokenActual);
+        }
+        return request;
+    }
+
+    private async Task<bool> ManejarNoAutorizadoAsync(HttpStatusCode statusCode)
+    {
+        if (statusCode != HttpStatusCode.Unauthorized)
+            return false;
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+        return true;
     }
 
     private async Task CargarDatos()
@@ -292,62 +477,146 @@
         try
         {
             cargando = true;
-            categorias = await Http.GetFromJsonAsync<List<CategoriaMaterialResponse>>("api/categorias-material?page=1&pageSize=50") ?? new();
+            _imagenesConError.Clear();
 
-            var response = await Http.GetAsync("api/materiales?page=1&pageSize=100");
-            if (response.IsSuccessStatusCode)
+            var tCategorias = Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/categorias-material?page=1&pageSize=50"));
+            var tMateriales = Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/materiales?page=1&pageSize=100"));
+
+            await Task.WhenAll(tCategorias, tMateriales);
+
+            var respCategorias = await tCategorias;
+            if (await ManejarNoAutorizadoAsync(respCategorias.StatusCode)) return;
+
+            var respMateriales = await tMateriales;
+            if (await ManejarNoAutorizadoAsync(respMateriales.StatusCode)) return;
+
+            if (respCategorias.IsSuccessStatusCode)
             {
-                var jsonString = await response.Content.ReadAsStringAsync();
-                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var rawCat = await respCategorias.Content.ReadAsStringAsync();
+                using var docCat = JsonDocument.Parse(rawCat);
+                var listaCat = new List<CategoriaMaterialResponse>();
 
-                try
+                foreach (var el in ExtraerArray(docCat.RootElement))
                 {
-                    materiales = JsonSerializer.Deserialize<List<MaterialListadoResponse>>(jsonString, options) ?? new();
+                    var item = JsonSerializer.Deserialize<CategoriaMaterialResponse>(el.GetRawText(), _jsonOptions);
+                    if (item != null) listaCat.Add(item);
                 }
-                catch
+
+                categorias = listaCat;
+            }
+            else
+            {
+                Console.WriteLine($"No se pudieron cargar las categorías ({(int)respCategorias.StatusCode}).");
+                categorias = new();
+            }
+
+            if (respMateriales.IsSuccessStatusCode)
+            {
+                var rawMat = await respMateriales.Content.ReadAsStringAsync();
+                using var docMat = JsonDocument.Parse(rawMat);
+                var listaMat = new List<MaterialListadoResponse>();
+                var metaDict = new Dictionary<int, (int Stock, string Atributos)>();
+
+                foreach (var el in ExtraerArray(docMat.RootElement))
                 {
-                    var wrapper = JsonSerializer.Deserialize<MaterialPaginadoWrapper>(jsonString, options);
-                    materiales = wrapper?.Items ?? wrapper?.Resultado ?? wrapper?.Data ?? new();
+                    var item = JsonSerializer.Deserialize<MaterialListadoResponse>(el.GetRawText(), _jsonOptions);
+                    if (item != null)
+                    {
+                        listaMat.Add(item);
+                        int id = item.MaterialId > 0 ? item.MaterialId : LeerInt(el, "materialId", "id");
+                        int stock = LeerInt(el, "stock", "stockActual", "cantidadDisponible", "cantidad");
+                        string atributos = ExtraerAtributosTecnicos(el);
+                        if (id > 0)
+                        {
+                            metaDict[id] = (stock, atributos);
+                        }
+                    }
                 }
+
+                materiales = listaMat;
+                _metaPorMaterialId = metaDict;
+            }
+            else
+            {
+                Console.WriteLine($"No se pudieron cargar los materiales ({(int)respMateriales.StatusCode}).");
+                materiales = new();
+                _metaPorMaterialId = new();
             }
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Error al cargar el catálogo: {ex.Message}", Severity.Error);
+            Console.WriteLine($"Error al cargar el catálogo: {ex.Message}");
         }
         finally
         {
             cargando = false;
-            StateHasChanged();
         }
+    }
+
+    private static string ExtraerAtributosTecnicos(JsonElement el)
+    {
+        var partes = new List<string>();
+
+        var espesor = LeerString(el, "espesor", "espesorMm", "grosor");
+        if (!string.IsNullOrWhiteSpace(espesor)) partes.Add($"Esp: {espesor}");
+
+        var medidas = LeerString(el, "medidas", "dimensiones", "formato");
+        if (!string.IsNullOrWhiteSpace(medidas)) partes.Add(medidas);
+
+        var unidad = LeerString(el, "unidadMedida", "unidad");
+        if (!string.IsNullOrWhiteSpace(unidad)) partes.Add($"Un: {unidad}");
+
+        var codigo = LeerString(el, "codigo", "sku", "color", "acabado");
+        if (!string.IsNullOrWhiteSpace(codigo)) partes.Add(codigo);
+
+        return string.Join(" · ", partes);
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "categorias", "materiales" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
     }
 
     private void VerMaterialesPorCategoria(int categoriaId, string nombreCategoria)
     {
         categoriaSeleccionadaId = categoriaId;
         categoriaSeleccionadaNombre = nombreCategoria;
+        _filtroBusqueda = string.Empty;
         vistaDetalle = true;
-        StateHasChanged();
     }
 
     private void VolverACategorias()
     {
         vistaDetalle = false;
-        categoriaSeleccionadaNombre = "";
+        categoriaSeleccionadaNombre = string.Empty;
         categoriaSeleccionadaId = 0;
-        StateHasChanged();
-    }
-
-    private void IrAHome() => Navigation.NavigateTo("/dashboard");
-    private void IrAClientes() => Navigation.NavigateTo("/clientes");
-    private void IrAProyectos() => Navigation.NavigateTo("/proyectos");
-    private void IrARelevamiento() => Navigation.NavigateTo("/relevamiento");
-    private void IrACatalogo() => Navigation.NavigateTo("/catalogo");
-
-    private class MaterialPaginadoWrapper
-    {
-        public List<MaterialListadoResponse>? Items { get; set; }
-        public List<MaterialListadoResponse>? Resultado { get; set; }
-        public List<MaterialListadoResponse>? Data { get; set; }
+        _filtroBusqueda = string.Empty;
     }
 }

@@ -1,15 +1,19 @@
 ﻿@page "/dashboard"
 @using FrontendCarpinteria.Models
 @using FrontendCarpinteria.Services
+@using FrontendCarpinteria.DTOs.Proyecto.Response
+@using System.Globalization
+@using System.Net
+@using System.Net.Http.Headers
 @using System.Text.Json
 @inject HttpClient Http
 @inject AuthService AuthService
+@inject MenuDrawerService MenuDrawer
 @inject NavigationManager Navigation
-@inject ISnackbar Snackbar
 
 <div class="dashboard-container">
 
-    <!-- Encabezado Estático con Notificaciones y Cerrar Sesión -->
+    <!-- Encabezado Estático con Notificaciones, Menú Lateral y Cerrar Sesión -->
     <div class="d-flex align-center justify-space-between mb-4">
         <div class="d-flex align-center gap-2">
             <div>
@@ -22,49 +26,18 @@
         </div>
 
         <div class="d-flex gap-2 align-center">
-            <!-- Menú Desplegable de Notificaciones Dinámico -->
-            <div style="position: relative;">
-                <div class="icon-circle-btn position-relative" @onclick="ToggleNotificaciones">
-                    <MudIcon Icon="@Icons.Material.Filled.NotificationsNone" Size="Size.Small" Style="color: #374151;" />
-                    @if (notificaciones != null && notificaciones.Any(n => !n.Leido))
-                    {
-                        <span class="notification-dot"></span>
-                    }
-                </div>
-
-                @if (mostrarNotificaciones)
+            <!-- Botón de Notificaciones -->
+            <div class="icon-circle-btn position-relative" @onclick="ToggleNotificaciones" title="Notificaciones">
+                <MudIcon Icon="@Icons.Material.Filled.NotificationsNone" Size="Size.Small" Style="color: #374151;" />
+                @if (NotificacionesVisibles.Count > 0)
                 {
-                    <div style="position: absolute; right: 0; top: 45px; width: 320px; max-height: 380px; overflow-y: auto; padding: 12px; background-color: white; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 9999;">
-                        <div class="d-flex justify-space-between align-center mb-2">
-                            <MudText Typo="Typo.subtitle2" Class="fw-bold text-dark">Notificaciones</MudText>
-                            <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Text">
-                                @(notificaciones?.Count(n => !n.Leido) ?? 0) sin leer
-                            </MudChip>
-                        </div>
-                        <MudDivider Class="mb-3" />
-
-                        @if (notificaciones == null || !notificaciones.Any())
-                        {
-                            <MudText Typo="Typo.caption" Class="text-muted-custom text-center d-block py-3">No hay notificaciones.</MudText>
-                        }
-                        else
-                        {
-                            <div class="d-flex flex-column gap-2">
-                                @foreach (var noti in notificaciones)
-                                {
-                                    <div class="pa-2 rounded hover-bg @(noti.Leido ? "noti-leida" : "noti-noleida")"
-                                         @onclick="() => MarcarLeida(noti)" style="cursor: pointer;">
-                                        <div class="d-flex justify-space-between align-center">
-                                            <MudText Typo="Typo.caption" Class="fw-bold text-dark d-block">📌 @noti.Titulo</MudText>
-                                            <MudText Typo="Typo.caption" Style="font-size: 10px; color: #9ca3af;">@noti.FechaHora.ToString("dd/MM HH:mm")</MudText>
-                                        </div>
-                                        <MudText Typo="Typo.caption" Class="text-muted-custom d-block mt-1">@noti.Mensaje</MudText>
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </div>
+                    <span class="notification-dot"></span>
                 }
+            </div>
+
+            <!-- Botón de Menú Lateral (Accesos extra) -->
+            <div class="icon-circle-btn" @onclick="AbrirMenuLateral" title="Más opciones">
+                <MudIcon Icon="@Icons.Material.Filled.Menu" Size="Size.Small" Style="color: #374151;" />
             </div>
 
             <!-- Botón de Cerrar Sesión (Logout) -->
@@ -73,6 +46,74 @@
             </div>
         </div>
     </div>
+
+    <!-- Popover de Notificaciones adaptado a ancho móvil -->
+    @if (mostrarNotificaciones)
+    {
+        <div class="notif-backdrop" @onclick="CerrarNotificaciones">
+            <div class="notif-panel" @onclick:stopPropagation="true">
+                <div class="d-flex justify-space-between align-center mb-2 pb-2 border-bottom gap-2">
+                    <div class="d-flex align-center gap-2">
+                        <MudText Typo="Typo.subtitle2" Class="fw-bold text-dark">Notificaciones</MudText>
+                        <span class="notif-count-pill">@NotificacionesVisibles.Count</span>
+                    </div>
+                    <div class="d-flex align-center gap-2">
+                        @if (NotificacionesVisibles.Count > 0)
+                        {
+                            <button type="button"
+                                    class="notif-action-link"
+                                    @onclick="MarcarTodasLeidas">
+                                Limpiar todo
+                            </button>
+                        }
+                        <button type="button"
+                                class="notif-close-btn"
+                                aria-label="Cerrar notificaciones"
+                                @onclick="CerrarNotificaciones">
+                            ✕
+                        </button>
+                    </div>
+                </div>
+
+                @if (NotificacionesVisibles.Count == 0)
+                {
+                    <MudText Typo="Typo.caption" Class="text-muted-custom text-center d-block py-4">
+                        No tenés notificaciones pendientes.
+                    </MudText>
+                }
+                else
+                {
+                    <div class="d-flex flex-column gap-2 notif-scroll">
+                        @foreach (var noti in NotificacionesVisibles)
+                        {
+                            <div class="notif-card-item d-flex justify-space-between align-start gap-2">
+                                <div class="flex-grow-1" style="cursor: pointer;" @onclick="@(() => MarcarLeida(noti))">
+                                    <div class="d-flex justify-space-between align-center gap-2">
+                                        <span class="fw-bold text-dark" style="font-size: 12px;">
+                                            @noti.Titulo
+                                        </span>
+                                        <span style="font-size: 10px; color: #6b7280; white-space: nowrap;">
+                                            @(noti.FechaHora == default ? "" : noti.FechaHora.ToString("dd/MM HH:mm"))
+                                        </span>
+                                    </div>
+                                    <div class="text-muted-custom mt-1" style="line-height: 1.35; overflow-wrap: anywhere;">
+                                        @noti.Mensaje
+                                    </div>
+                                </div>
+
+                                <button type="button"
+                                        class="notif-dismiss-btn"
+                                        title="Marcar como leída y quitar"
+                                        @onclick="@(() => MarcarLeida(noti))">
+                                    ✓
+                                </button>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
 
     <!-- Banner "Mi Taller" -->
     <MudPaper Elevation="0" Class="pa-4 mb-4 text-white d-flex justify-space-between align-center banner-taller">
@@ -128,9 +169,17 @@
 
     <!-- Sección: Proyectos Activos -->
     <MudPaper Elevation="0" Class="pa-4 mb-4 card-section">
-        <div class="d-flex align-center gap-2 mb-1">
-            <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark">Proyectos Activos</MudText>
-            <span class="custom-badge">@(proyectosActivos?.Count ?? 0)</span>
+        <div class="d-flex align-center justify-space-between mb-1">
+            <div class="d-flex align-center gap-2">
+                <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark">Proyectos Activos</MudText>
+                <span class="custom-badge">@(proyectosActivos?.Count ?? 0)</span>
+            </div>
+            @if (proyectosFinalizadosCount > 0)
+            {
+                <MudText Typo="Typo.caption" Class="text-muted-custom" Style="cursor: pointer; text-decoration: underline;" @onclick="IrAProyectos">
+                    @proyectosFinalizadosCount finalizados
+                </MudText>
+            }
         </div>
         <MudText Typo="Typo.caption" Class="text-muted-custom d-block mb-3">Estado de fabricación actual</MudText>
 
@@ -148,7 +197,7 @@
         {
             @foreach (var proyecto in proyectosActivos)
             {
-                <MudPaper Elevation="0" Class="pa-3 d-flex flex-column gap-3 sub-card mb-3">
+                <MudPaper Elevation="0" Class="pa-3 d-flex flex-column gap-3 sub-card mb-3" @onclick="IrAProyectos" Style="cursor: pointer;">
                     <div class="d-flex align-center gap-2">
                         <MudAvatar Style="background-color: #181c24; color: white;" Size="Size.Small">
                             <MudIcon Icon="@Icons.Material.Filled.FlashOn" Size="Size.Small" />
@@ -167,40 +216,11 @@
                             <MudIcon Icon="@Icons.Material.Filled.CalendarToday" Size="Size.Small" Class="text-muted-custom" />
                             <MudText Typo="Typo.caption" Class="text-muted-custom">@proyecto.FechaEntrega</MudText>
                         </div>
-                        <div class="d-flex align-center gap-1">
-                            <MudIcon Icon="@Icons.Material.Filled.ChatBubbleOutline" Size="Size.Small" Class="text-muted-custom" />
-                            <MudText Typo="Typo.caption" Class="text-muted-custom">@proyecto.ComentariosCount</MudText>
-                        </div>
                     </div>
                 </MudPaper>
             }
         }
     </MudPaper>
-
-    <!-- Barra de Navegación Inferior -->
-    <div class="bottom-nav">
-        <!-- 1. Dashboard (Activo aquí) -->
-        <div class="nav-item active" @onclick="IrAHome">
-            <MudIcon Icon="@Icons.Material.Filled.Home" Size="Size.Medium" />
-            <div class="nav-indicator"></div>
-        </div>
-        <!-- 2. Clientes -->
-        <div class="nav-item" @onclick="IrAClientes">
-            <MudIcon Icon="@Icons.Material.Outlined.CalendarMonth" Size="Size.Medium" />
-        </div>
-        <!-- 3. Proyectos -->
-        <div class="nav-item" @onclick="IrAProyectos">
-            <MudIcon Icon="@Icons.Material.Outlined.Assignment" Size="Size.Medium" />
-        </div>
-        <!-- 4. Relevamiento Técnico -->
-        <div class="nav-item" @onclick="IrARelevamiento">
-            <MudIcon Icon="@Icons.Material.Outlined.Receipt" Size="Size.Medium" />
-        </div>
-        <!-- 5. Catálogo -->
-        <div class="nav-item" @onclick="IrACatalogo">
-            <MudIcon Icon="@Icons.Material.Outlined.Layers" Size="Size.Medium" />
-        </div>
-    </div>
 </div>
 
 <style>
@@ -209,7 +229,7 @@
         margin: 0 auto;
         background-color: #f4f6f9;
         min-height: 100vh;
-        padding: 20px 16px 80px 16px;
+        padding: calc(32px + env(safe-area-inset-top, 0px)) 16px calc(84px + env(safe-area-inset-bottom, 0px)) 16px;
         box-sizing: border-box;
         font-family: inherit;
     }
@@ -233,6 +253,7 @@
         justify-content: center;
         cursor: pointer;
         transition: background-color 0.2s ease;
+        flex-shrink: 0;
     }
 
         .icon-circle-btn:hover {
@@ -250,15 +271,100 @@
         border: 2px solid #ffffff;
     }
 
-    .noti-noleida {
-        background-color: #f0f4ff;
-        border-left: 3px solid #2563eb;
+    .notif-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 9990;
+        background-color: rgba(15, 23, 42, 0.14);
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        padding: calc(74px + env(safe-area-inset-top, 0px)) 16px 16px 16px;
+        box-sizing: border-box;
     }
 
-    .noti-leida {
-        background-color: #f9fafb;
-        opacity: 0.7;
+    .notif-panel {
+        width: 100%;
+        max-width: 448px;
+        max-height: 62vh;
+        background-color: #ffffff;
+        border-radius: 16px;
+        border: 1px solid #e5e7eb;
+        padding: 12px 14px;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
     }
+
+    .notif-scroll {
+        overflow-y: auto;
+        max-height: calc(62vh - 58px);
+    }
+
+    .notif-count-pill {
+        background-color: #eef2ff;
+        color: #1d4ed8;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+    }
+
+    .notif-action-link {
+        background: transparent;
+        border: none;
+        color: #181c24;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        padding: 2px 4px;
+    }
+
+    .notif-close-btn {
+        background: #f3f4f6;
+        border: none;
+        color: #374151;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .notif-card-item {
+        background-color: #f8f9fa;
+        border: 1px solid #e5e7eb;
+        border-left: 3px solid #181c24;
+        border-radius: 12px;
+        padding: 10px;
+    }
+
+    .notif-dismiss-btn {
+        background: #ffffff;
+        border: 1px solid #d1d5db;
+        color: #111827;
+        width: 24px;
+        height: 24px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+        .notif-dismiss-btn:hover {
+            background-color: #181c24;
+            color: #ffffff;
+            border-color: #181c24;
+        }
 
     .banner-taller {
         background-color: #1e2530 !important;
@@ -309,57 +415,15 @@
         border-radius: 3px !important;
         background-color: #e5e7eb !important;
     }
-
-    .bottom-nav {
-        position: fixed;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 60px;
-        background: #181c24;
-        display: flex;
-        justify-content: space-around;
-        align-items: center;
-        z-index: 1000;
-        max-width: 480px;
-        margin: 0 auto;
-    }
-
-    .nav-item {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        color: #9ca3af;
-        cursor: pointer;
-        position: relative;
-        padding: 8px;
-    }
-
-        .nav-item.active {
-            color: #ffffff;
-        }
-
-    .nav-indicator {
-        position: absolute;
-        bottom: 4px;
-        width: 16px;
-        height: 2px;
-        background-color: white;
-        border-radius: 2px;
-    }
-
-    .hover-bg {
-        transition: background-color 0.2s ease;
-    }
-
-        .hover-bg:hover {
-            background-color: #e5e7eb;
-        }
 </style>
 
 @code {
+    private const string KeyNotisLeidas = "dashboard_notis_leidas";
+
     private bool isLoading = true;
     private bool mostrarNotificaciones = false;
+    private int proyectosFinalizadosCount = 0;
+    private HashSet<int> _notisLeidasLocal = new();
     private List<VisitaDto>? visitasHoy;
     private List<ProyectoActivoDto>? proyectosActivos;
     private List<NotificacionDto>? notificaciones;
@@ -369,92 +433,242 @@
         PropertyNameCaseInsensitive = true
     };
 
+    private List<NotificacionDto> NotificacionesVisibles =>
+        (notificaciones ?? new())
+            .Where(n => !n.Leido && !_notisLeidasLocal.Contains(n.NotificacionId))
+            .OrderByDescending(n => n.FechaHora)
+            .ToList();
+
     protected override async Task OnInitializedAsync()
     {
-        await CargarDatosDashboard();
+        var token = await AuthService.ObtenerTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            Navigation.NavigateTo("/", forceLoad: true);
+            return;
+        }
+
+        CargarLeidasLocal();
+        await CargarDatosDashboard(token);
     }
 
-    private void ToggleNotificaciones()
+    private void ToggleNotificaciones() => mostrarNotificaciones = !mostrarNotificaciones;
+    private void CerrarNotificaciones() => mostrarNotificaciones = false;
+
+    private void AbrirMenuLateral()
     {
-        mostrarNotificaciones = !mostrarNotificaciones;
+        mostrarNotificaciones = false;
+        MenuDrawer.SolicitarAbrirMenu();
     }
 
-    private async Task CargarDatosDashboard()
+    private void CargarLeidasLocal()
+    {
+        try
+        {
+            var raw = Microsoft.Maui.Storage.Preferences.Default.Get(KeyNotisLeidas, string.Empty);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                _notisLeidasLocal = raw.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => int.TryParse(s, out var id) ? id : 0)
+                    .Where(id => id > 0)
+                    .ToHashSet();
+            }
+        }
+        catch { }
+    }
+
+    private void GuardarLeidaLocal(int id)
+    {
+        if (id <= 0) return;
+        _notisLeidasLocal.Add(id);
+        try
+        {
+            Microsoft.Maui.Storage.Preferences.Default.Set(KeyNotisLeidas, string.Join(",", _notisLeidasLocal));
+        }
+        catch { }
+    }
+
+    private static HttpRequestMessage CrearRequestConToken(HttpMethod method, string url, string? token)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task<bool> ManejarNoAutorizadoAsync(HttpStatusCode statusCode)
+    {
+        if (statusCode != HttpStatusCode.Unauthorized)
+            return false;
+
+        await AuthService.LogoutAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+        return true;
+    }
+
+    private static bool EsEstadoFinalizado(string? estadoTaller, string? nombreEstado)
+    {
+        return (!string.IsNullOrWhiteSpace(estadoTaller) && estadoTaller.Equals("Finalizado", StringComparison.OrdinalIgnoreCase)) ||
+               (!string.IsNullOrWhiteSpace(nombreEstado) && nombreEstado.Equals("Finalizado", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static int ObtenerPorcentaje(string? estado)
+    {
+        return estado switch
+        {
+            "En proceso de cortes" => 20,
+            "En proceso de cantos / bordes" => 40,
+            "En proceso de armado / premontaje" => 60,
+            "Listo para despacho / Retiro" => 80,
+            "En proceso de instalación" => 90,
+            "Finalizado" => 100,
+            _ => 10
+        };
+    }
+
+    private async Task CargarDatosDashboard(string token)
     {
         try
         {
             isLoading = true;
-            var token = await AuthService.ObtenerTokenAsync();
 
-            System.Diagnostics.Debug.WriteLine($"[DASHBOARD] Token obtenido: " + (!string.IsNullOrEmpty(token) ? "EXISTE" : "VACÍO"));
-
-            // 1. Cargar Visitas
+            // 1. Visitas y entregas de hoy
+            visitasHoy = new();
             try
             {
-                var requestVisitas = new HttpRequestMessage(HttpMethod.Get, "api/dashboard/visitas-hoy");
-                if (!string.IsNullOrEmpty(token))
+                var respVisitas = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/visitasentregas?page=1&pageSize=100", token));
+                if (await ManejarNoAutorizadoAsync(respVisitas.StatusCode)) return;
+
+                if (respVisitas.IsSuccessStatusCode)
                 {
-                    requestVisitas.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                    var rawVisitas = await respVisitas.Content.ReadAsStringAsync();
+                    using var docVis = JsonDocument.Parse(rawVisitas);
+                    var hoy = DateTime.Today;
+
+                    foreach (var item in ExtraerArray(docVis.RootElement))
+                    {
+                        DateTime fecha = LeerDateTime(item, "fecha", "fechaVisita", "fechaProgramada");
+                        if (fecha == default || fecha.Date != hoy)
+                            continue;
+
+                        int id = LeerInt(item, "visitaId", "visitaEntregaId", "id");
+                        string tipo = LeerString(item, "tipoEvento", "tipoVisita", "tipo");
+                        string cliente = LeerString(item, "nombreCliente", "cliente");
+                        string titulo = string.IsNullOrWhiteSpace(cliente)
+                            ? (string.IsNullOrWhiteSpace(tipo) ? "Visita / Entrega" : tipo)
+                            : $"{(string.IsNullOrWhiteSpace(tipo) ? "Visita / Entrega" : tipo)} - {cliente}";
+
+                        string hIni = LeerString(item, "horaInicio", "hora");
+                        string horario = hIni.Length >= 5 ? $"Hora: {hIni[..5]}" : "Hoy";
+
+                        visitasHoy.Add(new VisitaDto
+                        {
+                            Id = id,
+                            Titulo = titulo,
+                            Horario = horario
+                        });
+                    }
                 }
-                var respVisitas = await Http.SendAsync(requestVisitas);
-                visitasHoy = respVisitas.IsSuccessStatusCode ? await respVisitas.Content.ReadFromJsonAsync<List<VisitaDto>>(jsonOptions) ?? new() : new();
             }
             catch
             {
                 visitasHoy = new();
             }
 
-            // 2. Cargar Proyectos
+            // 2. Proyectos desde api/proyectos
             try
             {
-                var requestProyectos = new HttpRequestMessage(HttpMethod.Get, "api/dashboard/proyectos-activos");
-                if (!string.IsNullOrEmpty(token))
+                var respProyectos = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/proyectos", token));
+                if (await ManejarNoAutorizadoAsync(respProyectos.StatusCode)) return;
+
+                var rawProyectos = await respProyectos.Content.ReadAsStringAsync();
+
+                if (!respProyectos.IsSuccessStatusCode)
                 {
-                    requestProyectos.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                    Console.WriteLine($"Error al obtener proyectos ({(int)respProyectos.StatusCode})");
+                    proyectosActivos = new();
                 }
-                var respProyectos = await Http.SendAsync(requestProyectos);
-                proyectosActivos = respProyectos.IsSuccessStatusCode ? await respProyectos.Content.ReadFromJsonAsync<List<ProyectoActivoDto>>(jsonOptions) ?? new() : new();
+                else
+                {
+                    List<ProyectoListadoResponse> todos = new();
+
+                    using var doc = JsonDocument.Parse(rawProyectos);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        todos = JsonSerializer.Deserialize<List<ProyectoListadoResponse>>(rawProyectos, jsonOptions) ?? new();
+                    }
+                    else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var propName in new[] { "items", "data", "proyectos", "results" })
+                        {
+                            if (doc.RootElement.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.Array)
+                            {
+                                todos = JsonSerializer.Deserialize<List<ProyectoListadoResponse>>(prop.GetRawText(), jsonOptions) ?? new();
+                                break;
+                            }
+                        }
+                    }
+
+                    proyectosFinalizadosCount = todos.Count(p => EsEstadoFinalizado(p.EstadoTaller, p.NombreEstado));
+
+                    proyectosActivos = todos
+                        .Where(p => !EsEstadoFinalizado(p.EstadoTaller, p.NombreEstado))
+                        .Select(p =>
+                        {
+                            var estadoActual = string.IsNullOrWhiteSpace(p.EstadoTaller) ? "En espera" : p.EstadoTaller;
+                            return new ProyectoActivoDto
+                            {
+                                Id = p.ProyectoId,
+                                Nombre = p.NombreProyecto ?? "Proyecto sin nombre",
+                                Estado = estadoActual,
+                                PorcentajeProgreso = ObtenerPorcentaje(estadoActual),
+                                FechaEntrega = p.FechaCreacion == default ? "-" : p.FechaCreacion.ToString("dd MMM")
+                            };
+                        })
+                        .ToList();
+                }
             }
-            catch
+            catch (Exception exProj)
             {
+                Console.WriteLine($"Error leyendo proyectos: {exProj.Message}");
                 proyectosActivos = new();
             }
 
-            // 3. Cargar Notificaciones
+            // 3. Notificaciones
+            notificaciones = new();
             try
             {
-                var requestNotis = new HttpRequestMessage(HttpMethod.Get, "api/notificaciones");
-                if (!string.IsNullOrEmpty(token))
-                {
-                    requestNotis.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-                }
-
-                var respNotis = await Http.SendAsync(requestNotis);
-                System.Diagnostics.Debug.WriteLine($"[DASHBOARD] Status notificaciones: {respNotis.StatusCode}");
+                var respNotis = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/notificaciones", token));
+                if (await ManejarNoAutorizadoAsync(respNotis.StatusCode)) return;
 
                 if (respNotis.IsSuccessStatusCode)
                 {
                     var jsonContent = await respNotis.Content.ReadAsStringAsync();
-                    System.Diagnostics.Debug.WriteLine($"[DASHBOARD] JSON notificaciones recibido: {jsonContent}");
+                    using var docNotis = JsonDocument.Parse(jsonContent);
+                    var lista = new List<NotificacionDto>();
 
-                    notificaciones = JsonSerializer.Deserialize<List<NotificacionDto>>(jsonContent, jsonOptions) ?? new();
-                }
-                else
-                {
-                    var errorText = await respNotis.Content.ReadAsStringAsync();
-                    System.Diagnostics.Debug.WriteLine($"[DASHBOARD] Error API notificaciones ({respNotis.StatusCode}): {errorText}");
-                    notificaciones = new();
+                    foreach (var el in ExtraerArray(docNotis.RootElement))
+                    {
+                        var dto = JsonSerializer.Deserialize<NotificacionDto>(el.GetRawText(), jsonOptions);
+                        if (dto is null) continue;
+                        if (!dto.Leido && LeerBool(el, "leida"))
+                            dto.Leido = true;
+                        lista.Add(dto);
+                    }
+
+                    notificaciones = lista.OrderByDescending(n => n.FechaHora).ToList();
                 }
             }
-            catch (Exception exNoti)
+            catch
             {
-                System.Diagnostics.Debug.WriteLine($"[DASHBOARD] Excepción al cargar notificaciones: {exNoti.Message}");
                 notificaciones = new();
             }
         }
         catch (Exception ex)
         {
-            Snackbar.Add($"Error general al cargar datos: {ex.Message}", Severity.Error);
+            Console.WriteLine($"Error general al cargar datos: {ex.Message}");
         }
         finally
         {
@@ -462,68 +676,92 @@
         }
     }
 
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "visitas", "notificaciones" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static bool LeerBool(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                (p.Value.ValueKind == JsonValueKind.True || p.Value.ValueKind == JsonValueKind.False))
+                return p.Value.GetBoolean();
+        return false;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    private static DateTime LeerDateTime(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String &&
+                DateTime.TryParse(p.Value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+                return dt;
+        return default;
+    }
+
     private async Task MarcarLeida(NotificacionDto noti)
     {
-        if (noti.Leido) return;
+        noti.Leido = true;
+        GuardarLeidaLocal(noti.NotificacionId);
 
         try
         {
             var token = await AuthService.ObtenerTokenAsync();
-            var request = new HttpRequestMessage(HttpMethod.Patch, $"api/notificaciones/{noti.NotificacionId}/leer");
-            if (!string.IsNullOrEmpty(token))
+            var respPatch = await Http.SendAsync(CrearRequestConToken(HttpMethod.Patch, $"api/notificaciones/{noti.NotificacionId}/leer", token));
+            if (!respPatch.IsSuccessStatusCode &&
+                (respPatch.StatusCode == HttpStatusCode.NotFound ||
+                 respPatch.StatusCode == HttpStatusCode.MethodNotAllowed))
             {
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-            }
-
-            var response = await Http.SendAsync(request);
-            if (response.IsSuccessStatusCode)
-            {
-                noti.Leido = true;
-                StateHasChanged();
+                await Http.SendAsync(CrearRequestConToken(HttpMethod.Put, $"api/notificaciones/{noti.NotificacionId}/leer", token));
             }
         }
-        catch (Exception ex)
+        catch { }
+    }
+
+    private async Task MarcarTodasLeidas()
+    {
+        foreach (var noti in NotificacionesVisibles.ToList())
         {
-            System.Diagnostics.Debug.WriteLine($"Error al marcar leída: {ex.Message}");
+            await MarcarLeida(noti);
         }
     }
 
     private async Task CerrarSesion()
     {
         await AuthService.LogoutAsync();
-        Snackbar.Add("Sesión cerrada correctamente", Severity.Info);
-        Navigation.NavigateTo("/");
+        Navigation.NavigateTo("/", forceLoad: true);
     }
 
-    private void VerDetalleVisita(int id)
-    {
-        Navigation.NavigateTo($"/visita-detalle/{id}");
-    }
-
-    private void IrAHome()
-    {
-        Navigation.NavigateTo("/dashboard");
-    }
-
-    private void IrAClientes()
-    {
-        Navigation.NavigateTo("/clientes");
-    }
-
-    private void IrAProyectos()
-    {
-        Navigation.NavigateTo("/proyectos");
-    }
-
-    private void IrARelevamiento()
-    {
-        Navigation.NavigateTo("/relevamiento");
-    }
-
-    private void IrACatalogo()
-    {
-        Navigation.NavigateTo("/catalogo");
-    }
+    private void VerDetalleVisita(int id) => Navigation.NavigateTo($"/visita-detalle/{id}");
+    private void IrAProyectos() => Navigation.NavigateTo("/proyectos");
 
     public class NotificacionDto
     {
@@ -549,6 +787,5 @@
         public string Estado { get; set; } = string.Empty;
         public int PorcentajeProgreso { get; set; }
         public string FechaEntrega { get; set; } = string.Empty;
-        public int ComentariosCount { get; set; }
     }
 }

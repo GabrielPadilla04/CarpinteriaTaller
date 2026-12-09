@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using TP5_Servicios_API_REST.Data;
 using TP5_Servicios_API_REST.DTOs.Bitacora.Response;
-using TP5_Servicios_API_REST.Models;
 using TP5_Servicios_API_REST.Excepciones;
+using TP5_Servicios_API_REST.Models;
 
 namespace TP5_Servicios_API_REST.Services
 {
@@ -13,6 +13,20 @@ namespace TP5_Servicios_API_REST.Services
         public BitacoraService(AppDbContext context)
         {
             _context = context;
+        }
+
+        private static DateTime ObtenerHoraLocalArgentina()
+        {
+            try
+            {
+                var tz = TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires");
+                return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                var tzWin = TimeZoneInfo.FindSystemTimeZoneById("Argentina Standard Time");
+                return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tzWin);
+            }
         }
 
         // Método auxiliar para registrar acciones con depuración ampliada
@@ -27,7 +41,7 @@ namespace TP5_Servicios_API_REST.Services
                     UsuarioId = usuarioId,
                     DescripcionAccion = accion,
                     ModuloAfectado = modulo,
-                    FechaHora = DateTime.Now
+                    FechaHora = ObtenerHoraLocalArgentina()
                 };
 
                 _context.BitacoraActividades.Add(bitacora);
@@ -37,7 +51,6 @@ namespace TP5_Servicios_API_REST.Services
             }
             catch (Exception ex)
             {
-                // Capturamos el error real y la excepción interna si la base de datos rechaza la inserción
                 var errorDetalle = ex.InnerException?.Message ?? ex.Message;
                 Console.WriteLine($"[ERROR AL REGISTRAR BITACORA]: {errorDetalle}");
             }

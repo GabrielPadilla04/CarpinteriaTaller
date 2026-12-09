@@ -1,10 +1,10 @@
-using TP5_Servicios_API_REST.Data;
-using TP5_Servicios_API_REST.Excepciones;
-using TP5_Servicios_API_REST.Models;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using TP5_Servicios_API_REST.Data;
 using TP5_Servicios_API_REST.DTOs.Ambiente.Request;
 using TP5_Servicios_API_REST.DTOs.Ambiente.Response;
+using TP5_Servicios_API_REST.Excepciones;
+using TP5_Servicios_API_REST.Models;
 
 namespace TP5_Servicios_API_REST.Services
 {
@@ -27,7 +27,6 @@ namespace TP5_Servicios_API_REST.Services
             _httpContextAccessor = httpContextAccessor;
         }
 
-        // Método auxiliar para extraer automáticamente el ID del usuario del Token JWT actual
         private int ObtenerUsuarioIdActual()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)
@@ -85,35 +84,37 @@ namespace TP5_Servicios_API_REST.Services
         {
             try
             {
-                // Validar que el proyecto exista
-                bool proyectoExiste = await _context.Proyectos.AnyAsync(p => p.ProyectoId == dto.ProyectoId);
-                if (!proyectoExiste)
+                var proyecto = await _context.Proyectos
+                    .FirstOrDefaultAsync(p => p.ProyectoId == dto.ProyectoId);
+
+                if (proyecto == null)
                 {
                     throw new RecursoNoExisteException($"El proyecto con ID {dto.ProyectoId} no existe.");
                 }
 
+                string nombreLimpio = dto.NombreAmbiente.Trim();
+
                 Ambiente nuevoAmbiente = new Ambiente
                 {
                     ProyectoId = dto.ProyectoId,
-                    NombreAmbiente = dto.NombreAmbiente
+                    NombreAmbiente = nombreLimpio
                 };
 
                 _context.Ambientes.Add(nuevoAmbiente);
                 await _context.SaveChangesAsync();
 
-                // Obtener ID dinámico y registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se creó el ambiente '{dto.NombreAmbiente}' para el proyecto ID {dto.ProyectoId}",
+                    accion: $"Se creó el ambiente '{nombreLimpio}' en el proyecto '{proyecto.NombreProyecto}'.",
                     modulo: "Ambientes"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Ambiente Creado",
-                    mensaje: $"Creaste el ambiente '{dto.NombreAmbiente}' en el proyecto {dto.ProyectoId}."
+                    mensaje: $"Creaste el ambiente '{nombreLimpio}' en el proyecto '{proyecto.NombreProyecto}'."
                 );
 
                 return new AmbienteResponse(
@@ -138,31 +139,39 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró el ambiente con ID {id}.");
                 }
 
-                bool proyectoExiste = await _context.Proyectos.AnyAsync(p => p.ProyectoId == dto.ProyectoId);
-                if (!proyectoExiste)
+                var proyecto = await _context.Proyectos
+                    .FirstOrDefaultAsync(p => p.ProyectoId == dto.ProyectoId);
+
+                if (proyecto == null)
                 {
                     throw new RecursoNoExisteException($"El proyecto con ID {dto.ProyectoId} no existe.");
                 }
 
+                string nombreAnterior = ambiente.NombreAmbiente;
+                string nombreNuevo = dto.NombreAmbiente.Trim();
+
                 ambiente.ProyectoId = dto.ProyectoId;
-                ambiente.NombreAmbiente = dto.NombreAmbiente;
+                ambiente.NombreAmbiente = nombreNuevo;
 
                 _context.Ambientes.Update(ambiente);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
+
+                string detalleCambio = !string.Equals(nombreAnterior, nombreNuevo, StringComparison.OrdinalIgnoreCase)
+                    ? $"Se corrigió el nombre del ambiente de '{nombreAnterior}' a '{nombreNuevo}' en el proyecto '{proyecto.NombreProyecto}'."
+                    : $"Se actualizó el ambiente '{nombreNuevo}' en el proyecto '{proyecto.NombreProyecto}'.";
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se actualizó el ambiente ID {id} con nombre '{dto.NombreAmbiente}'",
+                    accion: detalleCambio,
                     modulo: "Ambientes"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Ambiente Actualizado",
-                    mensaje: $"Actualizaste el ambiente ID {id} a '{dto.NombreAmbiente}'."
+                    mensaje: detalleCambio
                 );
             }
             catch (RecursoNoExisteException) { throw; }
@@ -182,25 +191,33 @@ namespace TP5_Servicios_API_REST.Services
                     throw new RecursoNoExisteException($"No se encontró el ambiente con ID {id}.");
                 }
 
+                bool tieneMediciones = await _context.Mediciones.AnyAsync(m => m.AmbienteId == id);
+                if (tieneMediciones)
+                {
+                    throw new BaseDeDatosException($"No se puede eliminar el ambiente '{ambiente.NombreAmbiente}' porque tiene mediciones asignadas.");
+                }
+
                 string nombreAmbiente = ambiente.NombreAmbiente;
-                int proyectoId = ambiente.ProyectoId;
+                string nombreProyecto = await _context.Proyectos
+                    .Where(p => p.ProyectoId == ambiente.ProyectoId)
+                    .Select(p => p.NombreProyecto)
+                    .FirstOrDefaultAsync() ?? $"Proyecto #{ambiente.ProyectoId}";
 
                 _context.Ambientes.Remove(ambiente);
                 await _context.SaveChangesAsync();
 
-                // Registrar Bitácora y Notificación
                 int usuarioIdActual = ObtenerUsuarioIdActual();
 
                 await _bitacoraService.RegistrarAccionAsync(
                     usuarioId: usuarioIdActual,
-                    accion: $"Se eliminó el ambiente '{nombreAmbiente}' (ID {id}) del proyecto {proyectoId}",
+                    accion: $"Se eliminó el ambiente '{nombreAmbiente}' del proyecto '{nombreProyecto}'.",
                     modulo: "Ambientes"
                 );
 
                 await _notificacionService.EnviarNotificacionAsync(
                     usuarioId: usuarioIdActual,
                     titulo: "Ambiente Eliminado",
-                    mensaje: $"Eliminaste el ambiente '{nombreAmbiente}' del proyecto {proyectoId}."
+                    mensaje: $"Eliminaste el ambiente '{nombreAmbiente}' del proyecto '{nombreProyecto}'."
                 );
             }
             catch (RecursoNoExisteException) { throw; }

@@ -1,0 +1,107 @@
+﻿@using System.Net.Http.Headers
+@using FrontendCarpinteriaWeb.DTOs.Usuario.Output
+@using FrontendCarpinteriaWeb.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6" Class="fw-bold text-danger">Confirmar baja de usuario</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (Usuario is not null)
+        {
+            <p class="small text-dark mb-3">
+                Vas a dar de baja a <strong>@Usuario.Nombre @Usuario.Apellido</strong> (@Usuario.Email).
+                Ingresá tu contraseña actual para confirmar:
+            </p>
+            <input type="password"
+                   class="form-control"
+                   placeholder="Tu contraseña actual"
+                   autocomplete="new-password"
+                   readonly
+                   onfocus="this.removeAttribute('readonly');"
+                   @bind="_passwordConfirmacion" />
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancelar">Cancelar</MudButton>
+        <MudButton Color="Color.Error"
+                   Variant="Variant.Filled"
+                   Disabled="_guardando"
+                   OnClick="ConfirmarBaja">
+            @if (_guardando)
+            {
+                <MudProgressCircular Class="ms-n1" Size="Size.Small" Indeterminate="true" />
+                <span class="ms-2">Procesando...</span>
+            }
+            else
+            {
+                <span>Confirmar baja</span>
+            }
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] MudBlazor.IMudDialogInstance MudDialog { get; set; } = default!;
+
+    [Parameter] public UsuarioDtoOutput? Usuario { get; set; }
+
+    private string _passwordConfirmacion = string.Empty;
+    private bool _guardando;
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task ConfirmarBaja()
+    {
+        if (Usuario is null) return;
+
+        if (string.IsNullOrWhiteSpace(_passwordConfirmacion))
+        {
+            Snackbar.Add("Ingresá tu contraseña para confirmar la baja.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+            var request = await CrearRequestConToken(
+                HttpMethod.Post,
+                $"api/usuarios/admin/dardebaja/{Usuario.UsuarioId}");
+            request.Content = JsonContent.Create(new { Password = _passwordConfirmacion });
+
+            var response = await Http.SendAsync(request);
+            if (response.IsSuccessStatusCode)
+            {
+                Snackbar.Add($"Se dio de baja a {Usuario.Nombre} {Usuario.Apellido}.", Severity.Info);
+                MudDialog.Close(DialogResult.Ok(true));
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo dar de baja ({(int)response.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al dar de baja: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private void Cancelar() => MudDialog.Cancel();
+}

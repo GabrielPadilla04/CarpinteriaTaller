@@ -7,6 +7,8 @@ namespace TP5_Servicios_API_REST.DTOs.VisitaEntrega.Response
         string TipoEvento,
         DateOnly Fecha,
         TimeOnly HoraInicio,
-        TimeOnly HoraFin
+        TimeOnly HoraFin,
+        bool? Concretada = null,
+        string? MotivoNoConcretada = null
     );
 }

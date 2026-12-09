@@ -1,0 +1,56 @@
+﻿@using FrontendCarpinteriaWeb.Services
+@inject AuthService AuthService
+@inject NavigationManager Nav
+
+@if (_verificando)
+{
+    <div class="d-flex justify-content-center align-items-center" style="min-height: 70vh;">
+        <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+    </div>
+}
+else if (!_esAdmin)
+{
+    <div class="d-flex justify-content-center align-items-center p-4" style="min-height: 85vh; background-color: #f4f6f9;">
+        <MudPaper Elevation="2" Class="pa-5 text-center" Style="max-width: 460px; width: 100%; border-radius: 12px;">
+            <h4 class="fw-bold mb-2" style="color: #111827;">Área exclusiva para Administradores</h4>
+            <p class="small text-muted mb-4">
+                Esta plataforma web está diseñada únicamente para la gestión administrativa; tus tareas se gestionan desde la aplicación móvil.
+            </p>
+            <button type="button"
+                    class="btn btn-dark px-4 py-2 rounded-2 fw-semibold"
+                    style="background-color: #181c24;"
+                    @onclick="CerrarSesion">
+                Cerrar Sesión
+            </button>
+        </MudPaper>
+    </div>
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool _verificando = true;
+    private bool _esAdmin = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _esAdmin = await AuthService.EsAdministradorAsync();
+        }
+        finally
+        {
+            _verificando = false;
+        }
+    }
+
+    private async Task CerrarSesion()
+    {
+        await AuthService.LogoutAsync();
+        Nav.NavigateTo("/", forceLoad: true);
+    }
+}

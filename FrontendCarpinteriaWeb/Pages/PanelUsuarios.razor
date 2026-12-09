@@ -1,0 +1,381 @@
+﻿@page "/usuarios"
+@using FrontendCarpinteriaWeb.DTOs.Usuario.Input
+@using FrontendCarpinteriaWeb.DTOs.Usuario.Output
+@using FrontendCarpinteriaWeb.Services
+@using System.Security.Claims
+@using System.Text.Json
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+
+<AdminGuard>
+    <div class="p-4" style="background-color: #f4f6f9; min-height: 100vh;">
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-4">
+            <div>
+                <MudText Typo="Typo.h5" Class="fw-bold" Style="color: #111827;">Usuarios y Roles</MudText>
+                <MudText Typo="Typo.caption" Style="color: #6b7280;">Administración de cuentas y permisos del taller</MudText>
+            </div>
+
+            <button type="button"
+                    class="btn btn-dark d-flex align-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+                    style="background-color: #181c24;"
+                    @onclick="AbrirModalNuevo">
+                <i class="bi bi-person-plus"></i>
+                <span class="fw-semibold small">Nuevo Usuario</span>
+            </button>
+        </div>
+
+        <MudPaper Elevation="0" Class="pa-4 mb-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            <div class="row g-3 align-items-center justify-content-between">
+                <div class="col-12 col-md-5">
+                    <input type="text"
+                           class="form-control"
+                           placeholder="Buscar por nombre, apellido o email..."
+                           @bind="textoBusqueda"
+                           @bind:event="oninput" />
+                </div>
+
+                <div class="col-12 col-md-4">
+                    <select class="form-select" @bind="filtroRol">
+                        <option value="todos">Todos los roles</option>
+                        <option value="Administrador">Administrador</option>
+                        <option value="Carpintero / Diseñador">Carpintero / Diseñador</option>
+                    </select>
+                </div>
+            </div>
+        </MudPaper>
+
+        <MudPaper Elevation="0" Class="pa-2" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            @if (cargando)
+            {
+                <div class="d-flex justify-center pa-6">
+                    <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+                </div>
+            }
+            else if (!UsuariosFiltrados.Any())
+            {
+                <MudText Typo="Typo.body2" Align="Align.Center" Class="pa-6" Style="color: #6b7280;">
+                    No hay usuarios para mostrar con los filtros actuales.
+                </MudText>
+            }
+            else
+            {
+                <MudTable T="UsuarioDtoOutput" Items="@UsuariosFiltrados" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                    <HeaderContent>
+                        <MudTh>Usuario</MudTh>
+                        <MudTh>Email</MudTh>
+                        <MudTh>Rol Actual</MudTh>
+                        <MudTh>Cambiar Rol</MudTh>
+                        <MudTh Style="text-align: right;">Acciones</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        @{
+                            bool esCuentaPropia = usuarioActualId > 0 && context.UsuarioId == usuarioActualId;
+                        }
+                        <MudTd DataLabel="Usuario">
+                            <span class="fw-bold" style="color: #111827;">@context.Nombre @context.Apellido</span>
+                            @if (esCuentaPropia)
+                            {
+                                <span class="badge bg-light text-dark border ms-2">Tu cuenta</span>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="Email">@context.Email</MudTd>
+                        <MudTd DataLabel="Rol Actual">
+                            <MudChip T="string"
+                                     Size="Size.Small"
+                                     Color="@(EsRolAdmin(context.NombreRoles) ? Color.Dark : Color.Info)"
+                                     Variant="Variant.Filled">
+                                @context.NombreRoles
+                            </MudChip>
+                        </MudTd>
+                        <MudTd DataLabel="Cambiar Rol">
+                            <select class="form-select form-select-sm"
+                                    style="min-width: 190px;"
+                                    value="@ObtenerRolIdPorNombre(context.NombreRoles)"
+                                    disabled="@(guardando || esCuentaPropia)"
+                                    title="@(esCuentaPropia ? "No podés cambiar el rol de tu propia cuenta" : "Cambiar rol del usuario")"
+                                    @onchange="@(e => OnCambiarRolFila(context, e))">
+                                <option value="1">Administrador</option>
+                                <option value="2">Carpintero / Diseñador</option>
+                            </select>
+                        </MudTd>
+                        <MudTd DataLabel="Acciones" Style="text-align: right;">
+                            <button type="button"
+                                    class="btn btn-outline-dark btn-sm me-2"
+                                    @onclick="@(() => AbrirModalEditar(context))">
+                                Editar
+                            </button>
+
+                            <button type="button"
+                                    class="btn btn-danger btn-sm"
+                                    disabled="@(guardando || esCuentaPropia)"
+                                    title="@(esCuentaPropia ? "No podés dar de baja la cuenta que estás usando" : "Dar de baja usuario")"
+                                    @onclick="@(() => SolicitarBajaUsuario(context))">
+                                Dar de baja
+                            </button>
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+            }
+        </MudPaper>
+    </div>
+</AdminGuard>
+
+@code {
+    private List<UsuarioDtoOutput> usuarios = new();
+    private bool cargando = true;
+    private bool guardando = false;
+    private int usuarioActualId = 0;
+    private string textoBusqueda = string.Empty;
+    private string filtroRol = "todos";
+
+    private static bool EsRolAdmin(string? nombreRol) =>
+        !string.IsNullOrWhiteSpace(nombreRol) &&
+        nombreRol.Contains("admin", StringComparison.OrdinalIgnoreCase);
+
+    private static bool CoincideFiltroRol(string? rolUsuario, string filtroSeleccionado)
+    {
+        if (string.Equals(filtroSeleccionado, "todos", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (string.IsNullOrWhiteSpace(rolUsuario))
+            return false;
+
+        if (rolUsuario.Equals(filtroSeleccionado, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        bool filtroEsAdmin = filtroSeleccionado.Contains("admin", StringComparison.OrdinalIgnoreCase);
+        bool usuarioEsAdmin = EsRolAdmin(rolUsuario);
+
+        if (filtroEsAdmin)
+            return usuarioEsAdmin;
+
+        bool filtroEsCarpintero = filtroSeleccionado.Contains("carpintero", StringComparison.OrdinalIgnoreCase);
+        bool usuarioEsCarpintero = !usuarioEsAdmin && rolUsuario.Contains("carpintero", StringComparison.OrdinalIgnoreCase);
+
+        return filtroEsCarpintero && usuarioEsCarpintero;
+    }
+
+    private IEnumerable<UsuarioDtoOutput> UsuariosFiltrados =>
+        usuarios.Where(u =>
+        {
+            if (!CoincideFiltroRol(u.NombreRoles, filtroRol))
+                return false;
+
+            if (string.IsNullOrWhiteSpace(textoBusqueda))
+                return true;
+
+            return u.Nombre.Contains(textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || u.Apellido.Contains(textoBusqueda, StringComparison.OrdinalIgnoreCase)
+                || u.Email.Contains(textoBusqueda, StringComparison.OrdinalIgnoreCase);
+        });
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await AuthService.EsAdministradorAsync())
+        {
+            cargando = false;
+            return;
+        }
+
+        usuarioActualId = await ObtenerUsuarioActualIdAsync();
+        await CargarUsuarios();
+    }
+
+    private async Task<int> ObtenerUsuarioActualIdAsync()
+    {
+        try
+        {
+            var token = await AuthService.ObtenerTokenAsync();
+            if (string.IsNullOrWhiteSpace(token)) return 0;
+
+            var partes = token.Split('.');
+            if (partes.Length < 2) return 0;
+
+            string payloadBase64 = partes[1].Replace('-', '+').Replace('_', '/');
+            switch (payloadBase64.Length % 4)
+            {
+                case 2: payloadBase64 += "=="; break;
+                case 3: payloadBase64 += "="; break;
+            }
+
+            string jsonPayload = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(payloadBase64));
+            using var doc = JsonDocument.Parse(jsonPayload);
+
+            string[] clavesId =
+            {
+                ClaimTypes.NameIdentifier,
+                "nameid",
+                "sub",
+                "id"
+            };
+
+            foreach (var clave in clavesId)
+            {
+                if (doc.RootElement.TryGetProperty(clave, out var prop))
+                {
+                    if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int idNum))
+                        return idNum;
+
+                    if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), out int idStr))
+                        return idStr;
+                }
+            }
+
+            return 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static int ObtenerRolIdPorNombre(string? nombreRol)
+    {
+        if (string.IsNullOrWhiteSpace(nombreRol)) return 2;
+        return nombreRol.Contains("admin", StringComparison.OrdinalIgnoreCase) ? 1 : 2;
+    }
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
+    private async Task CargarUsuarios()
+    {
+        try
+        {
+            cargando = true;
+            var request = await CrearRequestConToken(HttpMethod.Get, "api/usuarios?page=1&pageSize=100");
+            var response = await Http.SendAsync(request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                usuarios = await response.Content.ReadFromJsonAsync<List<UsuarioDtoOutput>>() ?? new();
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"Error al cargar usuarios ({(int)response.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar usuarios: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            cargando = false;
+        }
+    }
+
+    private async Task OnCambiarRolFila(UsuarioDtoOutput usuario, ChangeEventArgs e)
+    {
+        if (usuarioActualId > 0 && usuario.UsuarioId == usuarioActualId)
+        {
+            Snackbar.Add("No podés cambiar el rol de tu propia cuenta.", Severity.Warning);
+            StateHasChanged();
+            return;
+        }
+
+        if (int.TryParse(e.Value?.ToString(), out int nuevoRolId))
+        {
+            await CambiarRolRapido(usuario, nuevoRolId);
+        }
+    }
+
+    private async Task CambiarRolRapido(UsuarioDtoOutput usuario, int nuevoRolId)
+    {
+        if (usuarioActualId > 0 && usuario.UsuarioId == usuarioActualId)
+        {
+            Snackbar.Add("No podés cambiar el rol de tu propia cuenta.", Severity.Warning);
+            return;
+        }
+
+        if (ObtenerRolIdPorNombre(usuario.NombreRoles) == nuevoRolId) return;
+
+        try
+        {
+            guardando = true;
+            var request = await CrearRequestConToken(HttpMethod.Post, $"api/usuarios/asignar-rol/{usuario.UsuarioId}");
+            request.Content = JsonContent.Create(nuevoRolId);
+            var response = await Http.SendAsync(request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                Snackbar.Add($"Rol actualizado para {usuario.Nombre} {usuario.Apellido}.", Severity.Success);
+                await CargarUsuarios();
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo asignar el rol ({(int)response.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cambiar rol: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            guardando = false;
+        }
+    }
+
+    private async Task AbrirModalNuevo()
+    {
+        var opciones = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<ModalUsuario>("Nuevo Usuario", opciones);
+        var resultado = await dialog.Result;
+
+        if (resultado is { Canceled: false })
+        {
+            await CargarUsuarios();
+        }
+    }
+
+    private async Task AbrirModalEditar(UsuarioDtoOutput usuario)
+    {
+        var parametros = new DialogParameters<ModalUsuario>
+        {
+            { x => x.UsuarioEdicion, usuario }
+        };
+        var opciones = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<ModalUsuario>("Editar Usuario", parametros, opciones);
+        var resultado = await dialog.Result;
+
+        if (resultado is { Canceled: false })
+        {
+            await CargarUsuarios();
+        }
+    }
+
+    private async Task SolicitarBajaUsuario(UsuarioDtoOutput usuario)
+    {
+        if (usuarioActualId > 0 && usuario.UsuarioId == usuarioActualId)
+        {
+            Snackbar.Add("No podés dar de baja la cuenta que tenés activa en este momento.", Severity.Warning);
+            return;
+        }
+
+        var parametros = new DialogParameters<ModalBajaUsuario>
+        {
+            { x => x.Usuario, usuario }
+        };
+        var opciones = new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<ModalBajaUsuario>("Confirmar baja de usuario", parametros, opciones);
+        var resultado = await dialog.Result;
+
+        if (resultado is { Canceled: false })
+        {
+            await CargarUsuarios();
+        }
+    }
+}

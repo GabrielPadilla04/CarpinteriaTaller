@@ -1,0 +1,343 @@
+﻿@using FrontendCarpinteriaWeb.DTOs.Proyecto.Response
+@using System.Text.Json
+@using MudBlazor
+@inject HttpClient Http
+@inject ISnackbar Snackbar
+
+<MudDialog>
+    <DialogContent>
+        @if (_cargando)
+        {
+            <div class="d-flex justify-content-center py-4">
+                <div class="spinner-border text-dark" role="status">
+                    <span class="visually-hidden">Cargando...</span>
+                </div>
+            </div>
+        }
+        else
+        {
+            <MudForm @ref="_form">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-muted">Proyecto</label>
+                    <input type="text" class="form-control" value="@_nombreProyecto" disabled />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-dark">Cliente</label>
+                    <select class="form-select" @bind="_clienteId">
+                        <option value="0">-- Seleccione un cliente --</option>
+                        @foreach (var c in _clientes)
+                        {
+                            <option value="@c.Id">@c.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-dark">Responsable a cargo</label>
+                    <select class="form-select" @bind="_usuarioId">
+                        <option value="0">-- Seleccione un responsable --</option>
+                        @foreach (var u in _usuarios)
+                        {
+                            <option value="@u.Id">@u.Nombre</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-dark">Estado en Taller</label>
+                    <select class="form-select" value="@_estadoTallerIdSeleccionado" @onchange="OnEstadoTallerChanged">
+                        <option value="1">1 - En espera</option>
+                        <option value="2">2 - En proceso de cortes</option>
+                        <option value="3">3 - En proceso de cantos / bordes</option>
+                        <option value="4">4 - En proceso de armado / premontaje</option>
+                        <option value="5">5 - Listo para despacho / Retiro</option>
+                        <option value="6">6 - En proceso de instalación</option>
+                        <option value="7">7 - Finalizado</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-semibold small text-dark">Estado del Proyecto</label>
+                    <select class="form-select" @bind="_estadoIdSeleccionado">
+                        <option value="1">1 - En espera</option>
+                        <option value="2">2 - Armado</option>
+                        <option value="3">3 - Listo</option>
+                    </select>
+                </div>
+            </MudForm>
+        }
+    </DialogContent>
+    <DialogActions>
+        <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-2" @onclick="Cancelar">Cancelar</button>
+        <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="GuardarCambios" disabled="@(_guardando || _cargando)">
+            @if (_guardando)
+            {
+                <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+            }
+            Guardar Cambios
+        </button>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private record OpcionCombo(int Id, string Nombre);
+
+    [CascadingParameter] IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public ProyectoListadoResponse Proyecto { get; set; } = default!;
+
+    private MudForm? _form;
+    private bool _cargando = true;
+    private bool _guardando = false;
+
+    private List<OpcionCombo> _clientes = new();
+    private List<OpcionCombo> _usuarios = new();
+
+    private string _nombreProyecto = string.Empty;
+    private string? _observaciones;
+    private int _clienteId;
+    private int _usuarioId;
+    private int _estadoIdSeleccionado = 1;
+    private int _estadoTallerIdSeleccionado = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _cargando = true;
+            _nombreProyecto = Proyecto.NombreProyecto;
+            _clienteId = Proyecto.ClienteId;
+            _usuarioId = Proyecto.UsuarioId;
+
+            _estadoTallerIdSeleccionado = ResolverEstadoTallerId(Proyecto.EstadoTallerId, Proyecto.EstadoTaller);
+            _estadoIdSeleccionado = ResolverEstadoId(Proyecto.EstadoId, Proyecto.NombreEstado);
+
+            var tareaClientes = CargarClientesAsync();
+            var tareaUsuarios = CargarUsuariosAsync();
+            var tareaDetalle = Http.GetFromJsonAsync<ProyectoDetalleResponse>($"api/proyectos/{Proyecto.ProyectoId}");
+
+            await Task.WhenAll(tareaClientes, tareaUsuarios, tareaDetalle);
+
+            _clientes = await tareaClientes;
+            _usuarios = await tareaUsuarios;
+
+            var detalle = await tareaDetalle;
+            if (detalle != null)
+            {
+                if (!string.IsNullOrWhiteSpace(detalle.NombreProyecto))
+                    _nombreProyecto = detalle.NombreProyecto;
+
+                if (detalle.ClienteId > 0) _clienteId = detalle.ClienteId;
+                if (detalle.UsuarioId > 0) _usuarioId = detalle.UsuarioId;
+                _observaciones = detalle.Observaciones;
+
+                if (detalle.EstadoTallerId is >= 1 and <= 7)
+                    _estadoTallerIdSeleccionado = detalle.EstadoTallerId.Value;
+
+                if (detalle.EstadoId is >= 1 and <= 3)
+                    _estadoIdSeleccionado = detalle.EstadoId.Value;
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cargar datos del proyecto: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private async Task<List<OpcionCombo>> CargarClientesAsync()
+    {
+        try
+        {
+            var resp = await Http.GetAsync("api/clientes?page=1&pageSize=200");
+            if (!resp.IsSuccessStatusCode) return new();
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var lista = new List<OpcionCombo>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(el, "clienteId", "id");
+                string nombre = LeerString(el, "nombreApellido", "nombre", "razonSocial");
+                if (id > 0)
+                    lista.Add(new OpcionCombo(id, string.IsNullOrWhiteSpace(nombre) ? $"Cliente #{id}" : nombre));
+            }
+
+            return lista.OrderBy(x => x.Nombre).ToList();
+        }
+        catch
+        {
+            return new();
+        }
+    }
+
+    private async Task<List<OpcionCombo>> CargarUsuariosAsync()
+    {
+        try
+        {
+            var resp = await Http.GetAsync("api/usuarios");
+            if (!resp.IsSuccessStatusCode) return new();
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var lista = new List<OpcionCombo>();
+
+            foreach (var el in ExtraerArray(doc.RootElement))
+            {
+                int id = LeerInt(el, "usuarioId", "id");
+                string nombre = LeerString(el, "nombre");
+                string apellido = LeerString(el, "apellido");
+                string completo = $"{nombre} {apellido}".Trim();
+                if (string.IsNullOrWhiteSpace(completo))
+                    completo = LeerString(el, "nombreCompleto", "email");
+
+                if (id > 0)
+                    lista.Add(new OpcionCombo(id, string.IsNullOrWhiteSpace(completo) ? $"Usuario #{id}" : completo));
+            }
+
+            return lista.OrderBy(x => x.Nombre).ToList();
+        }
+        catch
+        {
+            return new();
+        }
+    }
+
+    private void OnEstadoTallerChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int nuevoEstadoTallerId))
+        {
+            _estadoTallerIdSeleccionado = nuevoEstadoTallerId;
+            _estadoIdSeleccionado = ObtenerEstadoProyectoEncadenado(nuevoEstadoTallerId);
+        }
+    }
+
+    private static int ObtenerEstadoProyectoEncadenado(int estadoTallerId)
+    {
+        return estadoTallerId switch
+        {
+            1 => 1,                  // En espera -> En espera
+            2 or 3 or 4 or 5 => 2,   // Cortes, cantos, armado o listo -> Armado
+            6 or 7 => 3,             // En instalación o finalizado -> Listo
+            _ => 1
+        };
+    }
+
+    private static int ResolverEstadoId(int? estadoId, string? nombreEstado)
+    {
+        if (estadoId is >= 1 and <= 3)
+            return estadoId.Value;
+
+        var texto = (nombreEstado ?? string.Empty).Trim().ToLowerInvariant();
+        if (texto.Contains("listo") || texto.Contains("instal")) return 3;
+        if (texto.Contains("armad") || texto.Contains("proceso")) return 2;
+        return 1;
+    }
+
+    private static int ResolverEstadoTallerId(int? estadoTallerId, string? estadoTallerTexto)
+    {
+        if (estadoTallerId is >= 1 and <= 7)
+            return estadoTallerId.Value;
+
+        var texto = (estadoTallerTexto ?? string.Empty).Trim().ToLowerInvariant();
+        if (texto.Contains("final")) return 7;
+        if (texto.Contains("instal")) return 6;
+        if (texto.Contains("listo") || texto.Contains("despacho") || texto.Contains("retiro")) return 5;
+        if (texto.Contains("armad") || texto.Contains("premontaje")) return 4;
+        if (texto.Contains("canto") || texto.Contains("borde")) return 3;
+        if (texto.Contains("corte")) return 2;
+        return 1;
+    }
+
+    private void Cancelar() => MudDialog.Cancel();
+
+    private async Task GuardarCambios()
+    {
+        if (_clienteId <= 0 || _usuarioId <= 0)
+        {
+            Snackbar.Add("Debe seleccionar un cliente y un responsable válido.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            _guardando = true;
+
+            var model = new
+            {
+                clienteId = _clienteId,
+                usuarioId = _usuarioId,
+                nombreProyecto = _nombreProyecto,
+                estadoId = _estadoIdSeleccionado,
+                estadoTallerId = _estadoTallerIdSeleccionado,
+                observaciones = _observaciones ?? string.Empty
+            };
+
+            var response = await Http.PutAsJsonAsync($"api/proyectos/{Proyecto.ProyectoId}", model);
+
+            if (response.IsSuccessStatusCode)
+            {
+                Snackbar.Add("Proyecto actualizado correctamente.", Severity.Success);
+                MudDialog.Close(DialogResult.Ok(true));
+            }
+            else
+            {
+                var errorText = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"Error al actualizar: {errorText}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error de conexión: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _guardando = false;
+        }
+    }
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados", "clientes", "usuarios" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+
+    public class ProyectoDetalleResponse
+    {
+        public int ProyectoId { get; set; }
+        public string NombreProyecto { get; set; } = string.Empty;
+        public int ClienteId { get; set; }
+        public int UsuarioId { get; set; }
+        public int? EstadoId { get; set; }
+        public int? EstadoTallerId { get; set; }
+        public string? Observaciones { get; set; }
+    }
+}

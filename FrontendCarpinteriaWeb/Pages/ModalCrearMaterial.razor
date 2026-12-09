@@ -1,70 +1,53 @@
-﻿@inject HttpClient Http
-@inject ISnackbar Snackbar
-@using FrontendCarpinteriaWeb.DTOs.CategoriaMaterial.Response
+﻿@using FrontendCarpinteriaWeb.DTOs.CategoriaMaterial.Response
 @using FrontendCarpinteriaWeb.DTOs.Material.Response
+@using FrontendCarpinteriaWeb.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+@inject ISnackbar Snackbar
 
 <MudDialog>
     <DialogContent>
-        <MudForm @ref="_form" @bind-IsValid="_isValido">
-            <!-- Selector de Categoría -->
-            <MudSelect T="int" @bind-Value="_categoriaIdSeleccionada"
-                       Label="Categoría"
-                       Required="true"
-                       RequiredError="Debe seleccionar una categoría."
-                       Variant="Variant.Outlined"
-                       Margin="Margin.Dense"
-                       Class="mb-3">
-                <MudSelectItem Value="0" Disabled="true">Seleccione una categoría...</MudSelectItem>
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Categoría</label>
+            <select class="form-select" @bind="_categoriaIdSeleccionada">
+                <option value="0" disabled>Seleccione una categoría...</option>
                 @foreach (var cat in _categorias)
                 {
-                    <MudSelectItem Value="@cat.CategoriaId">@cat.NombreCategoria</MudSelectItem>
+                    <option value="@cat.CategoriaId">@cat.NombreCategoria</option>
                 }
-            </MudSelect>
+            </select>
+        </div>
 
-            <MudTextField @bind-Value="_nombreColor"
-                          Label="Nombre / Color / Diseño"
-                          Required="true"
-                          RequiredError="Este campo es obligatorio."
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-3" />
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Nombre / Color / Diseño</label>
+            <input type="text" class="form-control" @bind="_nombreColor" placeholder="Ej. Roble Natural" />
+        </div>
 
-            <MudTextField @bind-Value="_marcaProveedor"
-                          Label="Marca / Proveedor"
-                          Required="true"
-                          RequiredError="La marca es obligatoria."
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-3" />
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Marca / Proveedor</label>
+            <input type="text" class="form-control" @bind="_marcaProveedor" placeholder="Ej. Egger, Faplac" />
+        </div>
 
-            <MudTextField @bind-Value="_acabado"
-                          Label="Acabado (Opcional)"
-                          Placeholder="Ej. Mate, Brillo"
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-3" />
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Acabado (Opcional)</label>
+            <input type="text" class="form-control" @bind="_acabado" placeholder="Ej. Mate, Brillo" />
+        </div>
 
-            <MudTextField @bind-Value="_espesor"
-                          Label="Espesor Disponible (Opcional)"
-                          Placeholder="Ej. 18mm"
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-3" />
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Espesor Disponible (Opcional)</label>
+            <input type="text" class="form-control" @bind="_espesor" placeholder="Ej. 18mm" />
+        </div>
 
-            <!-- Campo para la URL de la Imagen -->
-            <MudTextField @bind-Value="_imagenUrl"
-                          Label="URL de la Imagen (Opcional)"
-                          Placeholder="https://ejemplo.com/imagen.jpg"
-                          Variant="Variant.Outlined"
-                          Margin="Margin.Dense"
-                          Class="mb-3" />
-        </MudForm>
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">URL de la Imagen (Opcional)</label>
+            <input type="text" class="form-control" @bind="_imagenUrl" placeholder="https://ejemplo.com/imagen.jpg" />
+        </div>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="Cancelar">Cancelar</MudButton>
-        <MudButton Color="Color.Dark" Variant="Variant.Filled" Disabled="_cargando" OnClick="Guardar">
+        <button class="btn btn-outline-secondary btn-sm px-3 rounded-2" @onclick="Cancelar">Cancelar</button>
+        <button class="btn btn-dark btn-sm px-3 rounded-2" @onclick="Guardar" disabled="@_cargando">
             @(MaterialEdicion == null ? "Registrar Material" : "Guardar Cambios")
-        </MudButton>
+        </button>
     </DialogActions>
 </MudDialog>
 
@@ -72,8 +55,6 @@
     [CascadingParameter] public MudBlazor.IMudDialogInstance MudDialog { get; set; } = default!;
     [Parameter] public MaterialListadoResponse? MaterialEdicion { get; set; }
 
-    private MudForm _form = default!;
-    private bool _isValido;
     private bool _cargando;
     private int _categoriaIdSeleccionada;
     private string _nombreColor = string.Empty;
@@ -99,11 +80,31 @@
         }
     }
 
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
+    }
+
     private async Task CargarCategorias()
     {
         try
         {
-            _categorias = await Http.GetFromJsonAsync<List<CategoriaMaterialResponse>>("api/categorias-material?page=1&pageSize=50") ?? new();
+            var request = await CrearRequestConToken(HttpMethod.Get, "api/categorias-material?page=1&pageSize=100");
+            var response = await Http.SendAsync(request);
+            if (response.IsSuccessStatusCode)
+            {
+                _categorias = await response.Content.ReadFromJsonAsync<List<CategoriaMaterialResponse>>() ?? new();
+            }
+            else
+            {
+                _categorias = new();
+            }
         }
         catch
         {
@@ -113,11 +114,15 @@
 
     private async Task Guardar()
     {
-        await _form.Validate();
-        if (!_isValido || _categoriaIdSeleccionada == 0)
+        if (_categoriaIdSeleccionada == 0)
         {
-            if (_categoriaIdSeleccionada == 0)
-                Snackbar.Add("Debe seleccionar una categoría.", Severity.Warning);
+            Snackbar.Add("Debe seleccionar una categoría.", Severity.Warning);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_nombreColor) || string.IsNullOrWhiteSpace(_marcaProveedor))
+        {
+            Snackbar.Add("Completá el nombre/diseño y la marca/proveedor.", Severity.Warning);
             return;
         }
 
@@ -127,21 +132,25 @@
             var payload = new
             {
                 CategoriaId = _categoriaIdSeleccionada,
-                NombreColorDiseno = _nombreColor,
-                MarcaProveedor = _marcaProveedor,
-                Acabado = string.IsNullOrWhiteSpace(_acabado) ? null : _acabado,
-                EspesorDisponible = string.IsNullOrWhiteSpace(_espesor) ? null : _espesor,
-                ImagenUrl = string.IsNullOrWhiteSpace(_imagenUrl) ? null : _imagenUrl
+                NombreColorDiseno = _nombreColor.Trim(),
+                MarcaProveedor = _marcaProveedor.Trim(),
+                Acabado = string.IsNullOrWhiteSpace(_acabado) ? null : _acabado.Trim(),
+                EspesorDisponible = string.IsNullOrWhiteSpace(_espesor) ? null : _espesor.Trim(),
+                ImagenUrl = string.IsNullOrWhiteSpace(_imagenUrl) ? null : _imagenUrl.Trim()
             };
 
             HttpResponseMessage response;
             if (MaterialEdicion == null)
             {
-                response = await Http.PostAsJsonAsync("api/materiales", payload);
+                var request = await CrearRequestConToken(HttpMethod.Post, "api/materiales");
+                request.Content = JsonContent.Create(payload);
+                response = await Http.SendAsync(request);
             }
             else
             {
-                response = await Http.PutAsJsonAsync($"api/materiales/{MaterialEdicion.MaterialId}", payload);
+                var request = await CrearRequestConToken(HttpMethod.Put, $"api/materiales/{MaterialEdicion.MaterialId}");
+                request.Content = JsonContent.Create(payload);
+                response = await Http.SendAsync(request);
             }
 
             if (response.IsSuccessStatusCode)

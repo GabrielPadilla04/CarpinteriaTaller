@@ -15,12 +15,12 @@ namespace TP5_Servicios_API_REST.Models
         public Proyecto? Proyecto { get; set; }
 
         [Column("usuario_id")]
-        public int UsuarioId { get; set; } // Operario encargado
+        public int UsuarioId { get; set; }
         public Usuario? Usuario { get; set; }
 
         [Required]
         [Column("tipo_evento")]
-        public string TipoEvento { get; set; } = string.Empty; // 'Visita de Presupuesto', 'Entrega de Mueble'
+        public string TipoEvento { get; set; } = string.Empty;
 
         [Column("fecha")]
         public DateOnly Fecha { get; set; }
@@ -30,5 +30,11 @@ namespace TP5_Servicios_API_REST.Models
 
         [Column("hora_fin")]
         public TimeOnly HoraFin { get; set; }
+
+        [Column("concretada")]
+        public bool? Concretada { get; set; }
+
+        [Column("motivo_no_concretada")]
+        public string? MotivoNoConcretada { get; set; }
     }
 }

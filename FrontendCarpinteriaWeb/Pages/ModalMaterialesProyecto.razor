@@ -1,0 +1,168 @@
+﻿@using System.Net.Http.Headers
+@using System.Text.Json
+@using FrontendCarpinteriaWeb.DTOs.Proyecto.Response
+@using FrontendCarpinteriaWeb.Services
+@inject HttpClient Http
+@inject AuthService AuthService
+
+<MudDialog>
+    <DialogContent>
+        @if (Proyecto is not null)
+        {
+            <div class="p-2 rounded-3 bg-light border mb-3 small">
+                <div>Proyecto: <strong class="text-dark">@Proyecto.NombreProyecto</strong></div>
+                <div class="text-muted">Cliente: @(string.IsNullOrWhiteSpace(Proyecto.NombreCliente) ? "Sin cliente" : Proyecto.NombreCliente) — Materiales asignados en mediciones</div>
+            </div>
+
+            @if (_cargando)
+            {
+                <div class="d-flex justify-center pa-4">
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Dark" />
+                </div>
+            }
+            else if (!string.IsNullOrWhiteSpace(_error))
+            {
+                <div class="alert alert-warning small mb-0">@_error</div>
+            }
+            else if (_materiales.Count == 0)
+            {
+                <div class="text-center text-muted small py-4">
+                    Este proyecto todavía no tiene materiales vinculados desde mediciones.
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive border rounded-2">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light small">
+                            <tr>
+                                <th>Material</th>
+                                <th>Marca / Acabado</th>
+                                <th class="text-end" style="width: 110px;">Cantidad</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _materiales)
+                            {
+                                <tr>
+                                    <td class="fw-semibold text-dark">@item.NombreMaterial</td>
+                                    <td class="small text-muted">@(string.IsNullOrWhiteSpace(item.DetalleMaterial) ? "-" : item.DetalleMaterial)</td>
+                                    <td class="text-end fw-semibold">@item.Cantidad</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="Cerrar">Cerrar</button>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private record MaterialVinculadoItem(int MaterialId, string NombreMaterial, string DetalleMaterial, int Cantidad);
+
+    [CascadingParameter] MudBlazor.IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public ProyectoListadoResponse? Proyecto { get; set; }
+
+    private List<MaterialVinculadoItem> _materiales = new();
+    private bool _cargando = true;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Proyecto is null || Proyecto.ProyectoId <= 0)
+        {
+            _cargando = false;
+            return;
+        }
+
+        try
+        {
+            _cargando = true;
+            var request = new HttpRequestMessage(HttpMethod.Get, $"api/proyectos-materiales/proyecto/{Proyecto.ProyectoId}");
+            var token = await AuthService.ObtenerTokenAsync();
+            if (!string.IsNullOrWhiteSpace(token))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+
+            var response = await Http.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                _error = $"No se pudieron cargar los materiales ({(int)response.StatusCode}): {detalle}";
+                return;
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var lista = new List<MaterialVinculadoItem>();
+
+            foreach (var item in ExtraerArray(doc.RootElement))
+            {
+                int matId = LeerInt(item, "materialId");
+                string nombreMat = LeerString(item, "nombreMaterial", "nombreColorDiseno", "nombre");
+                string marca = LeerString(item, "marcaProveedor", "marca");
+                string acabado = LeerString(item, "acabado");
+                int cant = Math.Max(1, LeerInt(item, "cantidad"));
+
+                var partesDetalle = new List<string>();
+                if (!string.IsNullOrWhiteSpace(marca)) partesDetalle.Add(marca);
+                if (!string.IsNullOrWhiteSpace(acabado) && acabado != "Sin especificar") partesDetalle.Add(acabado);
+
+                lista.Add(new MaterialVinculadoItem(
+                    matId,
+                    string.IsNullOrWhiteSpace(nombreMat) ? $"Material #{matId}" : nombreMat,
+                    string.Join(" · ", partesDetalle),
+                    cant));
+            }
+
+            _materiales = lista;
+        }
+        catch (Exception ex)
+        {
+            _error = $"Error al cargar materiales: {ex.Message}";
+        }
+        finally
+        {
+            _cargando = false;
+        }
+    }
+
+    private void Cerrar() => MudDialog.Cancel();
+
+    private static IEnumerable<JsonElement> ExtraerArray(JsonElement root)
+    {
+        if (root.ValueKind == JsonValueKind.Array) return root.EnumerateArray();
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in new[] { "items", "data", "resultado", "resultados" })
+            {
+                if (root.TryGetProperty(prop, out var found) && found.ValueKind == JsonValueKind.Array)
+                    return found.EnumerateArray();
+            }
+        }
+        return Enumerable.Empty<JsonElement>();
+    }
+
+    private static int LeerInt(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int v))
+                return v;
+        return 0;
+    }
+
+    private static string LeerString(JsonElement el, params string[] keys)
+    {
+        foreach (var p in el.EnumerateObject())
+            if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
+                p.Value.ValueKind == JsonValueKind.String)
+                return p.Value.GetString() ?? string.Empty;
+        return string.Empty;
+    }
+}

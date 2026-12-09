@@ -11,10 +11,13 @@ namespace TP5_Servicios_API_REST.DTOs.VisitaEntrega.Request
         public int UsuarioId { get; set; }
 
         [Required(ErrorMessage = "El tipo de evento es obligatorio.")]
-        public string TipoEvento { get; set; } = string.Empty; // 'Visita de Presupuesto', 'Entrega de Mueble'
+        public string TipoEvento { get; set; } = string.Empty;
 
         public DateOnly Fecha { get; set; }
         public TimeOnly HoraInicio { get; set; }
         public TimeOnly HoraFin { get; set; }
+
+        public bool? Concretada { get; set; }
+        public string? MotivoNoConcretada { get; set; }
     }
 }

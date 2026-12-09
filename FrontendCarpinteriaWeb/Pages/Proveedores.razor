@@ -1,100 +1,475 @@
 ﻿@page "/proveedores"
+@using FrontendCarpinteriaWeb.DTOs.Proveedor.Request
+@using FrontendCarpinteriaWeb.DTOs.Proveedor.Response
+@using FrontendCarpinteriaWeb.Services
+@using System.Text.Json
 @inject HttpClient Http
+@inject AuthService AuthService
 @inject ISnackbar Snackbar
 
-<MudText Typo="Typo.h4" Class="mb-4">Gestión de Proveedores</MudText>
+<AdminGuard>
+    <div class="p-4" style="background-color: #f4f6f9; min-height: 100vh;">
+        <div class="d-flex flex-wrap justify-space-between align-center gap-2 mb-4">
+            <div>
+                <MudText Typo="Typo.h5" Class="fw-bold" Style="color: #111827;">Proveedores</MudText>
+                <MudText Typo="Typo.caption" Style="color: #6b7280;">Alta y habilitación de proveedores del taller</MudText>
+            </div>
 
-<MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Class="mb-4" OnClick="AbrirModalNuevo">
-    Nuevo Proveedor
-</MudButton>
+            <MudButton Variant="Variant.Filled"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="@AbrirModalNuevo"
+                       Style="background-color: #181c24; color: white; border-radius: 10px; text-transform: none;">
+                Nuevo Proveedor
+            </MudButton>
+        </div>
 
-@if (proveedores == null)
-{
-    <MudProgressCircular Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudTable Items="proveedores" Filter="new Func<ProveedorDto, bool>(CargarFiltro)" Hover="true" Breakpoint="Breakpoint.Sm">
-        <ToolBarContent>
-            <MudText Typo="Typo.h6">Proveedores Activos</MudText>
-            <MudSpacer />
-            <MudTextField @bind-Value="searchString" Placeholder="Buscar proveedor..." Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" IconSize="Size.Medium" Class="mt-0"></MudTextField>
-        </ToolBarContent>
-        <HeaderContent>
-            <MudTh>ID</MudTh>
-            <MudTh>Nombre</MudTh>
-            <MudTh>Contacto</MudTh>
-            <MudTh>Acciones</MudTh>
-        </HeaderContent>
-        <RowTemplate>
-            <MudTd DataLabel="ID">@context.Id</MudTd>
-            <MudTd DataLabel="Nombre">@context.Nombre</MudTd>
-            <MudTd DataLabel="Contacto">@context.Contacto</MudTd>
-            <MudTd DataLabel="Acciones">
-                <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" OnClick="() => EliminarProveedor(context.Id)">Dar de baja</MudButton>
-            </MudTd>
-        </RowTemplate>
-        <PagerContent>
-            <MudTablePager />
-        </PagerContent>
-    </MudTable>
-}
+        <MudPaper Elevation="0" Class="pa-4 mb-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            <div class="d-flex flex-wrap gap-2 align-center justify-space-between">
+                <div class="d-flex gap-2 flex-wrap">
+                    <MudChip T="string"
+                             Color="@(filtroEstado == "todos" ? Color.Dark : Color.Default)"
+                             Variant="@(filtroEstado == "todos" ? Variant.Filled : Variant.Outlined)"
+                             OnClick="@(() => CambiarFiltro("todos"))">
+                        Todos (@proveedores.Count)
+                    </MudChip>
+                    <MudChip T="string"
+                             Color="@(filtroEstado == "activos" ? Color.Success : Color.Default)"
+                             Variant="@(filtroEstado == "activos" ? Variant.Filled : Variant.Outlined)"
+                             OnClick="@(() => CambiarFiltro("activos"))">
+                        Habilitados (@proveedores.Count(p => p.Estado))
+                    </MudChip>
+                    <MudChip T="string"
+                             Color="@(filtroEstado == "inactivos" ? Color.Error : Color.Default)"
+                             Variant="@(filtroEstado == "inactivos" ? Variant.Filled : Variant.Outlined)"
+                             OnClick="@(() => CambiarFiltro("inactivos"))">
+                        Deshabilitados (@proveedores.Count(p => !p.Estado))
+                    </MudChip>
+                </div>
+
+                <MudTextField @bind-Value="textoBusqueda"
+                              Placeholder="Buscar razón social o CUIT..."
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Immediate="true"
+                              Adornment="Adornment.Start"
+                              AdornmentIcon="@Icons.Material.Filled.Search"
+                              Style="min-width: 240px;" />
+            </div>
+        </MudPaper>
+
+        <MudPaper Elevation="0" Class="pa-2" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
+            @if (cargando)
+            {
+                <div class="d-flex justify-center pa-6">
+                    <MudProgressCircular Indeterminate="true" Color="Color.Dark" />
+                </div>
+            }
+            else if (!ProveedoresFiltrados.Any())
+            {
+                <MudText Typo="Typo.body2" Align="Align.Center" Class="pa-6" Style="color: #6b7280;">
+                    No hay proveedores para mostrar con el filtro actual.
+                </MudText>
+            }
+            else
+            {
+                <MudTable T="ProveedorResponse" Items="@ProveedoresFiltrados" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+                    <HeaderContent>
+                        <MudTh>Razón Social</MudTh>
+                        <MudTh>CUIT</MudTh>
+                        <MudTh>Teléfono</MudTh>
+                        <MudTh>Email</MudTh>
+                        <MudTh>Estado</MudTh>
+                        <MudTh Style="text-align: right;">Acciones</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd DataLabel="Razón Social">
+                            <span class="fw-bold" style="color: #111827;">@context.RazonSocial</span>
+                            @if (!string.IsNullOrWhiteSpace(context.TipoProveedor))
+                            {
+                                <div class="small text-muted">@context.TipoProveedor</div>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="CUIT">@context.Cuit</MudTd>
+                        <MudTd DataLabel="Teléfono">@context.Telefono</MudTd>
+                        <MudTd DataLabel="Email">@context.Email</MudTd>
+                        <MudTd DataLabel="Estado">
+                            @if (context.Estado)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Filled">Habilitado</MudChip>
+                            }
+                            else
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Filled">Deshabilitado</MudChip>
+                            }
+                        </MudTd>
+                        <MudTd DataLabel="Acciones" Style="text-align: right;">
+                            <MudButton Size="Size.Small"
+                                       Variant="Variant.Outlined"
+                                       OnClick="@(() => AbrirModalEditar(context))"
+                                       Class="mr-2"
+                                       Style="text-transform: none;">
+                                Editar
+                            </MudButton>
+
+                            <MudButton Size="Size.Small"
+                                       Variant="Variant.Filled"
+                                       Color="@(context.Estado ? Color.Warning : Color.Success)"
+                                       Disabled="@guardando"
+                                       OnClick="@(() => AlternarEstado(context))"
+                                       Style="text-transform: none;">
+                                @(context.Estado ? "Deshabilitar" : "Habilitar")
+                            </MudButton>
+                        </MudTd>
+                    </RowTemplate>
+                </MudTable>
+            }
+        </MudPaper>
+    </div>
+
+    <MudDialog @bind-Visible="mostrarModal" Options="@(new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true })">
+        <TitleContent>
+            <MudText Typo="Typo.h6" Class="fw-bold">
+                @(esEdicion ? "Editar Proveedor" : "Nuevo Proveedor")
+            </MudText>
+        </TitleContent>
+        <DialogContent>
+            <MudTextField @bind-Value="formRazonSocial" Label="Razón Social" MaxLength="100" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" Required="true" />
+            <MudTextField @bind-Value="formCuit" Label="CUIT" MaxLength="13" Placeholder="20-12345678-9" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" Required="true" />
+            <MudTextField @bind-Value="formNombreContacto" Label="Nombre de Contacto" MaxLength="100" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+            <MudTextField @bind-Value="formTipoProveedor" Label="Tipo de Proveedor" MaxLength="50" Placeholder="Ej. Placas, Herrajes, Cantos" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+            <MudTextField @bind-Value="formTelefono" Label="Teléfono" MaxLength="20" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+            <MudTextField @bind-Value="formEmail" Label="Email" MaxLength="100" InputType="InputType.Email" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+            <MudTextField @bind-Value="formDireccion" Label="Dirección" MaxLength="150" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+            <div class="row g-2 mb-3">
+                <div class="col-12 col-sm-6">
+                    <MudTextField @bind-Value="formLocalidad" Label="Localidad" MaxLength="80" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </div>
+                <div class="col-12 col-sm-6">
+                    <MudTextField @bind-Value="formProvincia" Label="Provincia" MaxLength="80" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </div>
+            </div>
+            <MudSwitch @bind-Value="formEstado" Label="@(formEstado ? "Proveedor habilitado" : "Proveedor deshabilitado")" Color="Color.Success" />
+        </DialogContent>
+        <DialogActions>
+            <MudButton OnClick="@CerrarModal" Style="text-transform: none;">Cancelar</MudButton>
+            <MudButton Variant="Variant.Filled"
+                       OnClick="@GuardarProveedor"
+                       Disabled="@guardando"
+                       Style="background-color: #181c24; color: white; text-transform: none;">
+                Guardar
+            </MudButton>
+        </DialogActions>
+    </MudDialog>
+</AdminGuard>
 
 @code {
-    private List<ProveedorDto>? proveedores;
-    private string searchString = "";
+    private List<ProveedorResponse> proveedores = new();
+    private bool cargando = true;
+    private bool guardando = false;
+    private string filtroEstado = "todos";
+    private string textoBusqueda = string.Empty;
+
+    private bool mostrarModal = false;
+    private bool esEdicion = false;
+    private int proveedorEditandoId = 0;
+
+    private string formRazonSocial = string.Empty;
+    private string formCuit = string.Empty;
+    private string formNombreContacto = string.Empty;
+    private string formTipoProveedor = string.Empty;
+    private string formTelefono = string.Empty;
+    private string formEmail = string.Empty;
+    private string formDireccion = string.Empty;
+    private string formLocalidad = string.Empty;
+    private string formProvincia = string.Empty;
+    private bool formEstado = true;
+
+    private IEnumerable<ProveedorResponse> ProveedoresFiltrados =>
+        proveedores.Where(p =>
+        {
+            var coincideEstado = filtroEstado switch
+            {
+                "activos" => p.Estado,
+                "inactivos" => !p.Estado,
+                _ => true
+            };
+
+            if (!coincideEstado) return false;
+            if (string.IsNullOrWhiteSpace(textoBusqueda)) return true;
+
+            return (p.RazonSocial?.Contains(textoBusqueda, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (p.Cuit?.Contains(textoBusqueda, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (p.Email?.Contains(textoBusqueda, StringComparison.OrdinalIgnoreCase) ?? false);
+        });
 
     protected override async Task OnInitializedAsync()
     {
+        if (!await AuthService.EsAdministradorAsync())
+        {
+            cargando = false;
+            return;
+        }
+
         await CargarProveedores();
+    }
+
+    private static int ObtenerIdProveedor(ProveedorResponse prov)
+    {
+        if (prov.EffectiveId > 0) return prov.EffectiveId;
+
+        var tipo = prov.GetType();
+        foreach (var nombreProp in new[] { "IdProveedor", "ProveedorId", "Id" })
+        {
+            var prop = tipo.GetProperty(nombreProp);
+            if (prop != null && prop.PropertyType == typeof(int))
+            {
+                var valor = (int)(prop.GetValue(prov) ?? 0);
+                if (valor > 0) return valor;
+            }
+        }
+        return 0;
+    }
+
+    private async Task<HttpRequestMessage> CrearRequestConToken(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        var token = await AuthService.ObtenerTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        return request;
     }
 
     private async Task CargarProveedores()
     {
         try
         {
-            proveedores = await Http.GetFromJsonAsync<List<ProveedorDto>>("api/proveedores");
+            cargando = true;
+            var request = await CrearRequestConToken(HttpMethod.Get, "api/proveedores?soloActivos=false");
+            var response = await Http.SendAsync(request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                proveedores = await response.Content.ReadFromJsonAsync<List<ProveedorResponse>>(options) ?? new();
+            }
+            else
+            {
+                Snackbar.Add($"No se pudieron cargar los proveedores ({(int)response.StatusCode}).", Severity.Error);
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            Snackbar.Add("Error al cargar los proveedores del servidor.", Severity.Error);
+            Snackbar.Add($"Error al cargar proveedores: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            cargando = false;
         }
     }
 
-    private bool CargarFiltro(ProveedorDto prov)
-    {
-        if (string.IsNullOrWhiteSpace(searchString))
-            return true;
-        if (prov.Nombre.Contains(searchString, StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (prov.Contacto.Contains(searchString, StringComparison.OrdinalIgnoreCase))
-            return true;
-        return false;
-    }
-
-    private async Task EliminarProveedor(int id)
-    {
-        var response = await Http.DeleteAsync($"api/proveedores/{id}");
-        if (response.IsSuccessStatusCode)
-        {
-            Snackbar.Add("Proveedor dado de baja correctamente.", Severity.Success);
-            await CargarProveedores();
-        }
-        else
-        {
-            Snackbar.Add("No se pudo completar la operación.", Severity.Error);
-        }
-    }
+    private void CambiarFiltro(string filtro) => filtroEstado = filtro;
 
     private void AbrirModalNuevo()
     {
-        // Aquí puedes desplegar un MudDialog para el alta
+        esEdicion = false;
+        proveedorEditandoId = 0;
+        formRazonSocial = string.Empty;
+        formCuit = string.Empty;
+        formNombreContacto = string.Empty;
+        formTipoProveedor = string.Empty;
+        formTelefono = string.Empty;
+        formEmail = string.Empty;
+        formDireccion = string.Empty;
+        formLocalidad = string.Empty;
+        formProvincia = string.Empty;
+        formEstado = true;
+        mostrarModal = true;
     }
 
-    public class ProveedorDto
+    private void AbrirModalEditar(ProveedorResponse prov)
     {
-        public int Id { get; set; }
-        public string Nombre { get; set; } = string.Empty;
-        public string Contacto { get; set; } = string.Empty;
+        esEdicion = true;
+        proveedorEditandoId = ObtenerIdProveedor(prov);
+        formRazonSocial = prov.RazonSocial ?? string.Empty;
+        formCuit = prov.Cuit ?? string.Empty;
+        formNombreContacto = prov.NombreContacto ?? string.Empty;
+        formTipoProveedor = prov.TipoProveedor ?? string.Empty;
+        formTelefono = prov.Telefono ?? string.Empty;
+        formEmail = prov.Email ?? string.Empty;
+        formDireccion = prov.Direccion ?? string.Empty;
+        formLocalidad = prov.Localidad ?? string.Empty;
+        formProvincia = prov.Provincia ?? string.Empty;
+        formEstado = prov.Estado;
+        mostrarModal = true;
+    }
+
+    private void CerrarModal() => mostrarModal = false;
+
+    private static string? LimpiarOpcional(string valor) =>
+        string.IsNullOrWhiteSpace(valor) ? null : valor.Trim();
+
+    private async Task GuardarProveedor()
+    {
+        var razonSocialLimpia = formRazonSocial.Trim();
+        var cuitLimpio = formCuit.Trim();
+
+        if (string.IsNullOrWhiteSpace(razonSocialLimpia) || string.IsNullOrWhiteSpace(cuitLimpio))
+        {
+            Snackbar.Add("Completá al menos la Razón Social y el CUIT.", Severity.Warning);
+            return;
+        }
+
+        if (cuitLimpio.Length > 13)
+        {
+            Snackbar.Add("El CUIT no puede superar los 13 caracteres.", Severity.Warning);
+            return;
+        }
+
+        try
+        {
+            guardando = true;
+
+            if (esEdicion)
+            {
+                if (proveedorEditandoId <= 0)
+                {
+                    Snackbar.Add("No se pudo identificar el ID del proveedor a editar.", Severity.Error);
+                    return;
+                }
+
+                var payload = new
+                {
+                    IdProveedor = proveedorEditandoId,
+                    RazonSocial = razonSocialLimpia,
+                    Cuit = cuitLimpio,
+                    NombreContacto = LimpiarOpcional(formNombreContacto),
+                    TipoProveedor = LimpiarOpcional(formTipoProveedor),
+                    Telefono = LimpiarOpcional(formTelefono),
+                    Email = LimpiarOpcional(formEmail),
+                    Direccion = LimpiarOpcional(formDireccion),
+                    Localidad = LimpiarOpcional(formLocalidad),
+                    Provincia = LimpiarOpcional(formProvincia),
+                    Estado = formEstado
+                };
+
+                var request = await CrearRequestConToken(HttpMethod.Put, $"api/proveedores/{proveedorEditandoId}");
+                request.Content = JsonContent.Create(payload);
+                var response = await Http.SendAsync(request);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var detalle = await response.Content.ReadAsStringAsync();
+                    Snackbar.Add($"Error al actualizar proveedor ({(int)response.StatusCode}): {detalle}", Severity.Error);
+                    return;
+                }
+
+                Snackbar.Add("Proveedor actualizado correctamente.", Severity.Success);
+            }
+            else
+            {
+                var payload = new CrearProveedorRequest
+                {
+                    RazonSocial = razonSocialLimpia,
+                    Cuit = cuitLimpio,
+                    NombreContacto = LimpiarOpcional(formNombreContacto),
+                    TipoProveedor = LimpiarOpcional(formTipoProveedor),
+                    Telefono = LimpiarOpcional(formTelefono),
+                    Email = LimpiarOpcional(formEmail),
+                    Direccion = LimpiarOpcional(formDireccion),
+                    Localidad = LimpiarOpcional(formLocalidad),
+                    Provincia = LimpiarOpcional(formProvincia),
+                    Estado = formEstado
+                };
+
+                var request = await CrearRequestConToken(HttpMethod.Post, "api/proveedores");
+                request.Content = JsonContent.Create(payload);
+                var response = await Http.SendAsync(request);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var detalle = await response.Content.ReadAsStringAsync();
+                    Snackbar.Add($"Error al crear proveedor ({(int)response.StatusCode}): {detalle}", Severity.Error);
+                    return;
+                }
+
+                Snackbar.Add("Proveedor creado correctamente.", Severity.Success);
+            }
+
+            mostrarModal = false;
+            await CargarProveedores();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al guardar: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            guardando = false;
+        }
+    }
+
+    private async Task AlternarEstado(ProveedorResponse prov)
+    {
+        var idProveedor = ObtenerIdProveedor(prov);
+        if (idProveedor <= 0)
+        {
+            Snackbar.Add("No se pudo identificar el ID del proveedor.", Severity.Error);
+            return;
+        }
+
+        var nuevoEstado = !prov.Estado;
+
+        try
+        {
+            guardando = true;
+            var request = await CrearRequestConToken(HttpMethod.Patch, $"api/proveedores/{idProveedor}/estado");
+            request.Content = JsonContent.Create(nuevoEstado);
+            var response = await Http.SendAsync(request);
+
+            // Si el backend no tiene el PATCH /estado y devuelve 404, reintenta actualizando via PUT con el nuevo estado
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                var payloadPut = new
+                {
+                    IdProveedor = idProveedor,
+                    RazonSocial = prov.RazonSocial,
+                    Cuit = prov.Cuit,
+                    NombreContacto = prov.NombreContacto,
+                    TipoProveedor = prov.TipoProveedor,
+                    Telefono = prov.Telefono,
+                    Email = prov.Email,
+                    Direccion = prov.Direccion,
+                    Localidad = prov.Localidad,
+                    Provincia = prov.Provincia,
+                    Estado = nuevoEstado
+                };
+
+                var reqPut = await CrearRequestConToken(HttpMethod.Put, $"api/proveedores/{idProveedor}");
+                reqPut.Content = JsonContent.Create(payloadPut);
+                response = await Http.SendAsync(reqPut);
+            }
+
+            if (response.IsSuccessStatusCode)
+            {
+                prov.Estado = nuevoEstado;
+                await CargarProveedores();
+                Snackbar.Add(nuevoEstado ? "Proveedor habilitado." : "Proveedor deshabilitado.", Severity.Info);
+            }
+            else
+            {
+                var detalle = await response.Content.ReadAsStringAsync();
+                Snackbar.Add($"No se pudo cambiar el estado ({(int)response.StatusCode}): {detalle}", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Error al cambiar estado: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            guardando = false;
+        }
     }
 }

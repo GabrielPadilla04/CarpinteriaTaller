@@ -35,7 +35,8 @@ builder.Services.AddAuthentication(options =>
         ValidIssuer = jwtSettings["Issuer"],
         ValidateAudience = true,
         ValidAudience = jwtSettings["Audience"],
-        ValidateLifetime = true
+        ValidateLifetime = true,
+        ClockSkew = TimeSpan.Zero
     };
 });
 
@@ -50,9 +51,11 @@ builder.Services.AddCors(options =>
     });
 });
 
-// 4. Inyección de Dependencias
+// 4. Caché en memoria e Inyección de Dependencias
+builder.Services.AddMemoryCache();
 builder.Services.AddScoped<EmailService>();
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<UsuarioService>();
 builder.Services.AddScoped<ClienteService>();
 builder.Services.AddScoped<AmbienteService>();

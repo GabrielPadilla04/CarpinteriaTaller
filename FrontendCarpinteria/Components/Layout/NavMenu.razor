@@ -1,27 +1,314 @@
-﻿<div class="top-row ps-3 navbar navbar-dark">
-    <div class="container-fluid">
-        <a class="navbar-brand" href="">FrontendCarpinteria</a>
-    </div>
-</div>
+﻿@using FrontendCarpinteria.Services
+@implements IDisposable
+@inject NavigationManager Navigation
+@inject AuthService AuthService
+@inject MenuDrawerService MenuDrawer
+@inject ISnackbar Snackbar
 
-<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+@if (MostrarBarraInferior)
+{
+    <nav class="bottom-nav" aria-label="Navegación principal">
+        <button type="button"
+                class="@ClaseNav("dashboard")"
+                @onclick='() => Navegar("/dashboard")'>
+            <MudIcon Icon="@IconoNav("dashboard")" Size="Size.Medium" />
+            @if (EsRuta("dashboard"))
+            {
+                <span class="nav-indicator"></span>
+            }
+        </button>
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="nav flex-column">
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
-            </NavLink>
-        </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="counter">
-                <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> Counter
-            </NavLink>
-        </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="weather">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Weather
-            </NavLink>
-        </div>
+        <button type="button"
+                class="@ClaseNav("clientes")"
+                @onclick='() => Navegar("/clientes")'>
+            <MudIcon Icon="@IconoNav("clientes")" Size="Size.Medium" />
+            @if (EsRuta("clientes"))
+            {
+                <span class="nav-indicator"></span>
+            }
+        </button>
+
+        <button type="button"
+                class="@ClaseNav("proyectos")"
+                @onclick='() => Navegar("/proyectos")'>
+            <MudIcon Icon="@IconoNav("proyectos")" Size="Size.Medium" />
+            @if (EsRuta("proyectos"))
+            {
+                <span class="nav-indicator"></span>
+            }
+        </button>
+
+        <button type="button"
+                class="@ClaseNav("relevamiento")"
+                @onclick='() => Navegar("/relevamiento")'>
+            <MudIcon Icon="@IconoNav("relevamiento")" Size="Size.Medium" />
+            @if (EsRuta("relevamiento"))
+            {
+                <span class="nav-indicator"></span>
+            }
+        </button>
+
+        <button type="button"
+                class="@ClaseNav("catalogo")"
+                @onclick='() => Navegar("/catalogo")'>
+            <MudIcon Icon="@IconoNav("catalogo")" Size="Size.Medium" />
+            @if (EsRuta("catalogo"))
+            {
+                <span class="nav-indicator"></span>
+            }
+        </button>
     </nav>
-</div>
+}
+
+@if (_menuAbierto)
+{
+    <div class="side-drawer-backdrop" @onclick="CerrarMenu">
+        <div class="side-drawer-panel" @onclick:stopPropagation="true">
+            <div class="d-flex justify-space-between align-center mb-4 pb-2 border-bottom">
+                <div>
+                    <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark">Más opciones</MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom">Accesos del carpintero</MudText>
+                </div>
+                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="CerrarMenu" />
+            </div>
+
+            <div class="d-flex flex-column gap-2">
+                <button type="button" class="drawer-link-btn drawer-account-btn" @onclick='() => Navegar("/mi-cuenta")'>
+                    <MudIcon Icon="@Icons.Material.Outlined.ManageAccounts" Size="Size.Small" />
+                    <span>Mi cuenta</span>
+                </button>
+
+                <button type="button" class="drawer-link-btn" @onclick='() => Navegar("/visitasentregas")'>
+                    <MudIcon Icon="@Icons.Material.Outlined.EventAvailable" Size="Size.Small" />
+                    <span>Visitas y Entregas</span>
+                </button>
+            </div>
+
+            <div class="mt-auto pt-4 border-top">
+                <button type="button" class="drawer-logout-btn" @onclick="CerrarSesion">
+                    <MudIcon Icon="@Icons.Material.Filled.Logout" Size="Size.Small" />
+                    <span>Cerrar sesión</span>
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .bottom-nav {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        margin: 0 auto;
+        width: 100%;
+        max-width: 480px;
+        height: calc(60px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: #181c24;
+        display: flex;
+        justify-content: space-around;
+        align-items: center;
+        z-index: 1000;
+        box-sizing: border-box;
+    }
+
+    .nav-item {
+        background: transparent;
+        border: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #9ca3af;
+        cursor: pointer;
+        position: relative;
+        padding: 8px;
+        flex: 1;
+        height: 100%;
+        transition: color 0.2s ease;
+    }
+
+        .nav-item.active {
+            color: #ffffff;
+        }
+
+    .nav-indicator {
+        position: absolute;
+        bottom: 4px;
+        width: 16px;
+        height: 2px;
+        background-color: #ffffff;
+        border-radius: 2px;
+    }
+
+    .side-drawer-backdrop {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100vw;
+        height: 100dvh;
+        background-color: rgba(15, 23, 42, 0.5);
+        z-index: 10000;
+        display: flex;
+        justify-content: flex-end;
+        box-sizing: border-box;
+    }
+
+    .side-drawer-panel {
+        width: 280px;
+        max-width: 82vw;
+        height: 100dvh;
+        max-height: 100%;
+        overflow-y: auto;
+        background-color: #ffffff;
+        padding: calc(20px + env(safe-area-inset-top, 0px)) 16px calc(20px + env(safe-area-inset-bottom, 0px)) 16px;
+        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+        display: flex;
+        flex-direction: column;
+        animation: slideInRight 0.22s ease-out;
+        box-sizing: border-box;
+    }
+
+    .drawer-link-btn {
+        width: 100%;
+        border: 1px solid #e5e7eb;
+        background-color: #f8f9fa;
+        color: #111827;
+        border-radius: 12px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+    }
+
+        .drawer-link-btn:hover {
+            background-color: #eef2f6;
+        }
+
+    .drawer-account-btn {
+        background-color: #f1f5f9;
+        border-color: #cbd5e1;
+    }
+
+    .drawer-logout-btn {
+        width: 100%;
+        border: 1px solid #fecaca;
+        background-color: #fef2f2;
+        color: #dc2626;
+        border-radius: 12px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+    }
+
+    @@keyframes slideInRight {
+        from {
+            transform: translateX(100%);
+        }
+
+        to {
+            transform: translateX(0);
+        }
+    }
+</style>
+
+@code {
+    private bool _menuAbierto = false;
+    private string _rutaActual = string.Empty;
+
+    private bool MostrarBarraInferior =>
+        !string.IsNullOrEmpty(_rutaActual) &&
+        !_rutaActual.StartsWith("register", StringComparison.OrdinalIgnoreCase) &&
+        !_rutaActual.StartsWith("forgot-password", StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnInitialized()
+    {
+        ActualizarRuta();
+        Navigation.LocationChanged += OnLocationChanged;
+        MenuDrawer.OnAbrirMenuSolicitado += HandleAbrirMenu;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        ActualizarRuta();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleAbrirMenu()
+    {
+        _menuAbierto = true;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void ActualizarRuta()
+    {
+        var relativa = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var limpia = relativa.Split('?', '#')[0].Trim('/');
+        _rutaActual = limpia;
+    }
+
+    private bool EsRuta(string segmento) =>
+        _rutaActual.Equals(segmento, StringComparison.OrdinalIgnoreCase) ||
+        _rutaActual.StartsWith(segmento + "/", StringComparison.OrdinalIgnoreCase);
+
+    private string ClaseNav(string segmento) =>
+        EsRuta(segmento) ? "nav-item active" : "nav-item";
+
+    private string IconoNav(string segmento)
+    {
+        bool activa = EsRuta(segmento);
+        return segmento switch
+        {
+            "dashboard" => activa ? Icons.Material.Filled.Home : Icons.Material.Outlined.Home,
+            "clientes" => activa ? Icons.Material.Filled.Groups : Icons.Material.Outlined.Groups,
+            "proyectos" => activa ? Icons.Material.Filled.Assignment : Icons.Material.Outlined.Assignment,
+            "relevamiento" => activa ? Icons.Material.Filled.Straighten : Icons.Material.Outlined.Straighten,
+            "catalogo" => activa ? Icons.Material.Filled.Inventory2 : Icons.Material.Outlined.Inventory2,
+            _ => Icons.Material.Outlined.Home
+        };
+    }
+
+    public void AbrirMenu()
+    {
+        _menuAbierto = true;
+        StateHasChanged();
+    }
+
+    public void CerrarMenu()
+    {
+        _menuAbierto = false;
+        StateHasChanged();
+    }
+
+    private void Navegar(string ruta)
+    {
+        _menuAbierto = false;
+        Navigation.NavigateTo(ruta);
+    }
+
+    private async Task CerrarSesion()
+    {
+        _menuAbierto = false;
+        await AuthService.LogoutAsync();
+        Snackbar.Add("Sesión cerrada correctamente", Severity.Info);
+        Navigation.NavigateTo("/");
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        MenuDrawer.OnAbrirMenuSolicitado -= HandleAbrirMenu;
+    }
+}
