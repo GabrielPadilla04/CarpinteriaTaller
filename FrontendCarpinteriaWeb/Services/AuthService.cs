@@ -122,7 +122,6 @@ namespace FrontendCarpinteriaWeb.Services
             var rolId = await ObtenerRolIdAsync();
             if (rolId.HasValue)
             {
-                // Ajustá el ID si tu rol Administrador en la BD no es 1 (por ejemplo, si 1 = Admin y 2 = Carpintero)
                 return rolId.Value == 1;
             }
 
