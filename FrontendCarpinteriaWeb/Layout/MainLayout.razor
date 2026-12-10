@@ -129,7 +129,7 @@ else
                                         <MudText Typo="Typo.body2" Class="fw-semibold text-dark">@noti.Titulo</MudText>
                                         <MudText Typo="Typo.body2" Class="text-muted small">@noti.Mensaje</MudText>
                                         <MudText Typo="Typo.caption" Class="text-muted">
-                                            @(noti.FechaHora == default ? string.Empty : noti.FechaHora.ToString("dd/MM/yyyy HH:mm"))
+                                            @FormatearFechaNotificacion(noti.FechaHora)
                                         </MudText>
                                     </div>
                                     <button type="button"
@@ -266,7 +266,25 @@ else
     private IEnumerable<NotificacionResponse> NotificacionesSinLeer =>
         _notificaciones
             .Where(n => !n.Leido)
-            .OrderByDescending(n => n.FechaHora);
+            .OrderByDescending(n => NormalizarFechaLocal(n.FechaHora));
+
+    private static DateTime NormalizarFechaLocal(DateTime fecha)
+    {
+        if (fecha == default) return default;
+
+        return fecha.Kind switch
+        {
+            DateTimeKind.Utc => fecha.ToLocalTime(),
+            DateTimeKind.Local => fecha,
+            _ => DateTime.SpecifyKind(fecha, DateTimeKind.Utc).ToLocalTime()
+        };
+    }
+
+    private static string FormatearFechaNotificacion(DateTime fecha)
+    {
+        var local = NormalizarFechaLocal(fecha);
+        return local == default ? string.Empty : local.ToString("dd/MM/yyyy HH:mm");
+    }
 
     private bool EsPantallaEspecial =>
         Navigation.Uri.EndsWith("/") ||

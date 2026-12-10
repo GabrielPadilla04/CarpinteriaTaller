@@ -701,11 +701,25 @@
             foreach (var el in ExtraerArray(doc.RootElement))
             {
                 int id = LeerInt(el, "materialId", "id");
-                string nom = LeerString(el, "nombreColorDiseno", "nombreMaterial", "nombre");
-                string marca = LeerString(el, "marcaProveedor", "marca");
-                string etiqueta = !string.IsNullOrWhiteSpace(marca) ? $"{nom.Trim()} ({marca.Trim()})" : nom.Trim();
+                string nom = LeerString(el, "nombreColorDiseno", "nombreMaterial", "nombre").Trim();
+                string espesor = LeerString(el, "espesorDisponible", "espesor").Trim();
+                string acabado = LeerString(el, "acabado").Trim();
+                string marca = LeerString(el, "marcaProveedor", "marca").Trim();
 
-                if (id > 0 && !string.IsNullOrWhiteSpace(etiqueta))
+                if (string.IsNullOrWhiteSpace(nom)) continue;
+
+                var atributos = new List<string>();
+                if (!string.IsNullOrWhiteSpace(espesor)) atributos.Add(espesor);
+                if (!string.IsNullOrWhiteSpace(acabado)) atributos.Add(acabado);
+
+                string etiqueta = atributos.Count > 0
+                    ? $"{nom} · {string.Join(" · ", atributos)}"
+                    : nom;
+
+                if (!string.IsNullOrWhiteSpace(marca))
+                    etiqueta = $"{etiqueta} ({marca})";
+
+                if (id > 0)
                     lista.Add(new OpcionCatalogo(id, etiqueta));
             }
 
