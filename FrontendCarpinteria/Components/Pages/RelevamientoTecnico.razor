@@ -44,16 +44,18 @@
             <EditForm Model="@modelo" OnSubmit="GuardarMedicion">
                 <DataAnnotationsValidator />
 
-                <!-- 1. Selección de Proyecto -->
+                <!-- 1. Selección de Proyecto (solo proyectos activos / no finalizados) -->
                 <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Proyecto / Obra *</MudText>
                 <MudSelect T="int"
                            Value="_proyectoSeleccionadoId"
                            ValueChanged="OnProyectoSeleccionadoChanged"
-                           Placeholder="Seleccione proyecto..."
+                           Placeholder="@(_proyectos.Any() ? "Seleccione proyecto..." : "Sin proyectos activos")"
                            Variant="Variant.Outlined"
                            Margin="Margin.Dense"
                            Class="mb-3">
-                    <MudSelectItem Value="0" Disabled="true">Seleccione proyecto...</MudSelectItem>
+                    <MudSelectItem Value="0" Disabled="true">
+                        @(_proyectos.Any() ? "Seleccione proyecto..." : "No hay proyectos activos disponibles")
+                    </MudSelectItem>
                     @foreach (var proy in _proyectos)
                     {
                         <MudSelectItem Value="@proy.ProyectoId">
@@ -274,9 +276,14 @@
                                      Variant="Variant.Outlined"
                                      Margin="Margin.Dense"
                                      Class="flex-grow-1"
+                                     Style="min-width: 0;"
+                                     PopoverClass="popover-materiales"
+                                     AnchorOrigin="Origin.BottomLeft"
+                                     TransformOrigin="Origin.TopLeft"
                                      ResetValueOnEmptyText="true"
                                      CoerceText="false"
                                      MinChars="0"
+                                     MaxItems="null"
                                      OpenOnFocus="true" />
 
                     <MudTextField T="int"
@@ -284,14 +291,15 @@
                                   Placeholder="Cant."
                                   Variant="Variant.Outlined"
                                   Margin="Margin.Dense"
-                                  Style="width: 80px;"
+                                  Class="flex-shrink-0"
+                                  Style="width: 76px;"
                                   InputType="InputType.Number" />
 
                     <MudButton Variant="Variant.Outlined"
                                Color="Color.Dark"
                                Disabled="@(!PuedeAgregarMaterial)"
                                OnClick="AsignarMaterialAProyecto"
-                               Class="py-2">
+                               Class="py-2 flex-shrink-0">
                         AGREGAR
                     </MudButton>
                 </div>
@@ -331,7 +339,7 @@
                         {
                             var infoMat = _listaMaterialesCatalogo.FirstOrDefault(m => m.MaterialId == item.MaterialId);
                             <div class="d-flex justify-space-between align-center pa-2 mb-1 bg-white rounded border">
-                                <MudText Typo="Typo.body2">@(infoMat?.NombreColorDiseno ?? $"Material #{item.MaterialId}") - Cant: @item.Cantidad</MudText>
+                                <MudText Typo="Typo.body2">@(infoMat is not null ? FormatearMaterialBase(infoMat) : $"Material #{item.MaterialId}") - Cant: @item.Cantidad</MudText>
                                 <MudIconButton Icon="@Icons.Material.Filled.Delete"
                                                Size="Size.Small"
                                                Color="Color.Error"
@@ -358,7 +366,7 @@
                 <MudButton ButtonType="ButtonType.Submit"
                            Variant="Variant.Filled"
                            FullWidth="true"
-                           Disabled="@_guardando"
+                           Disabled="@(_guardando || _proyectoSeleccionadoId <= 0)"
                            Class="btn-registrar py-3 mt-2">
                     @if (_guardando)
                     {
@@ -420,6 +428,11 @@
         text-transform: none !important;
         font-weight: 600 !important;
         box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    }
+
+    ::deep .popover-materiales {
+        max-width: 92vw !important;
+        width: 340px !important;
     }
 </style>
 
@@ -513,6 +526,24 @@
             CargarConteoMedicionesPorAmbiente());
     }
 
+    private static bool EsProyectoFinalizado(JsonElement el, ProyectoListadoResponse item)
+    {
+        int estadoTallerId = LeerInt(el, "estadoTallerId", "estado_taller_id");
+        if (estadoTallerId == 7)
+            return true;
+
+        string estadoTaller = LeerString(el, "estadoTaller", "nombreEstadoTaller", "estado_taller");
+        if (estadoTaller.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string estadoProy = LeerString(el, "nombreEstado", "estado");
+        if (!string.IsNullOrWhiteSpace(item.NombreEstado) &&
+            item.NombreEstado.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return estadoProy.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase);
+    }
+
     private int ObtenerCantidadMedicionesAmbiente(int ambienteId) =>
         _conteoMedicionesPorAmbiente.TryGetValue(ambienteId, out int cant) ? cant : 0;
 
@@ -525,11 +556,33 @@
         return Math.Max(0, material.Stock - enTemp);
     }
 
+    private static string FormatearMaterialBase(MaterialResponse m)
+    {
+        var partes = new List<string>();
+        if (!string.IsNullOrWhiteSpace(m.NombreColorDiseno))
+            partes.Add(Formatear(m.NombreColorDiseno));
+
+        var detalles = new List<string>();
+        if (!string.IsNullOrWhiteSpace(m.NombreCategoria))
+            detalles.Add(Formatear(m.NombreCategoria));
+        if (!string.IsNullOrWhiteSpace(m.EspesorDisponible))
+            detalles.Add(Formatear(m.EspesorDisponible));
+        if (!string.IsNullOrWhiteSpace(m.Acabado))
+            detalles.Add(Formatear(m.Acabado));
+        if (!string.IsNullOrWhiteSpace(m.MarcaProveedor))
+            detalles.Add(Formatear(m.MarcaProveedor));
+
+        if (detalles.Count > 0)
+            partes.Add($"({string.Join(" · ", detalles)})");
+
+        return partes.Count > 0 ? string.Join(" ", partes) : $"Material #{m.MaterialId}";
+    }
+
     private static string FormatearMaterialConStock(MaterialResponse? m)
     {
         if (m is null) return string.Empty;
         string estadoStock = m.Stock > 0 ? $"Stock: {m.Stock}" : "Sin stock";
-        return $"{m.NombreColorDiseno} ({m.MarcaProveedor}) - {estadoStock}";
+        return $"{FormatearMaterialBase(m)} - {estadoStock}";
     }
 
     private void OnMaterialSeleccionadoChanged(MaterialResponse? material)
@@ -542,14 +595,14 @@
 
         if (material.Stock <= 0)
         {
-            _avisoStockMaterial = $"El material '{material.NombreColorDiseno}' no tiene stock disponible.";
+            _avisoStockMaterial = $"El material '{FormatearMaterialBase(material)}' no tiene stock disponible.";
         }
         else
         {
             int restante = ObtenerStockDisponibleRestante(material);
             if (restante <= 0)
             {
-                _avisoStockMaterial = $"Ya alcanzaste el stock máximo disponible ({material.Stock}) para '{material.NombreColorDiseno}'.";
+                _avisoStockMaterial = $"Ya alcanzaste el stock máximo disponible ({material.Stock}) para '{FormatearMaterialBase(material)}'.";
             }
             else if (_cantidadMaterial > restante)
             {
@@ -629,15 +682,34 @@
 
             var raw = await response.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(raw);
-            var lista = new List<ProyectoListadoResponse>();
+            var listaActivos = new List<ProyectoListadoResponse>();
 
             foreach (var el in ExtraerArray(doc.RootElement))
             {
                 var item = JsonSerializer.Deserialize<ProyectoListadoResponse>(el.GetRawText(), _jsonOptions);
-                if (item != null && item.ProyectoId > 0) lista.Add(item);
+                if (item != null && item.ProyectoId > 0 && !EsProyectoFinalizado(el, item))
+                {
+                    listaActivos.Add(item);
+                }
             }
 
-            _proyectos = lista;
+            _proyectos = listaActivos
+                .OrderByDescending(p => p.ProyectoId)
+                .ToList();
+
+            if (_proyectoSeleccionadoId <= 0 || !_proyectos.Any(p => p.ProyectoId == _proyectoSeleccionadoId))
+            {
+                int primerId = _proyectos.FirstOrDefault()?.ProyectoId ?? 0;
+                if (primerId > 0)
+                {
+                    await OnProyectoSeleccionadoChanged(primerId);
+                }
+                else
+                {
+                    _proyectoSeleccionadoId = 0;
+                    modelo.AmbienteId = 0;
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -678,26 +750,29 @@
             _todosLosAmbientes = new();
         }
     }
-
     private async Task CargarMaterialesCatalogo()
     {
         try
         {
-            var response = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, "api/materiales"));
-            if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
-            if (!response.IsSuccessStatusCode) return;
-
-            var raw = await response.Content.ReadAsStringAsync();
-            using var doc = JsonDocument.Parse(raw);
-            var lista = new List<MaterialResponse>();
-
-            foreach (var el in ExtraerArray(doc.RootElement))
+            foreach (var ruta in new[] { "api/materiales?page=1&pageSize=300", "api/materiales" })
             {
-                var item = JsonSerializer.Deserialize<MaterialResponse>(el.GetRawText(), _jsonOptions);
-                if (item != null) lista.Add(item);
-            }
+                var response = await Http.SendAsync(CrearRequestConToken(HttpMethod.Get, ruta));
+                if (await ManejarNoAutorizadoAsync(response.StatusCode)) return;
+                if (!response.IsSuccessStatusCode) continue;
 
-            _listaMaterialesCatalogo = lista;
+                var raw = await response.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(raw);
+                var lista = new List<MaterialResponse>();
+
+                foreach (var el in ExtraerArray(doc.RootElement))
+                {
+                    var item = JsonSerializer.Deserialize<MaterialResponse>(el.GetRawText(), _jsonOptions);
+                    if (item != null && item.MaterialId > 0) lista.Add(item);
+                }
+
+                _listaMaterialesCatalogo = lista;
+                return;
+            }
         }
         catch (Exception ex)
         {
@@ -705,7 +780,7 @@
         }
     }
 
-    private void OnProyectoSeleccionadoChanged(int nuevoProyectoId)
+    private Task OnProyectoSeleccionadoChanged(int nuevoProyectoId)
     {
         _proyectoSeleccionadoId = nuevoProyectoId;
         _mostrarNuevoAmbiente = false;
@@ -722,6 +797,8 @@
         {
             mat.ProyectoId = _proyectoSeleccionadoId;
         }
+
+        return Task.CompletedTask;
     }
 
     private void AlternarNuevoAmbienteRapido()
@@ -869,9 +946,14 @@
             return Task.FromResult(_listaMaterialesCatalogo.AsEnumerable());
         }
 
+        var filtro = value.Trim();
+
         var resultados = _listaMaterialesCatalogo.Where(m =>
-            (!string.IsNullOrEmpty(m.NombreColorDiseno) && m.NombreColorDiseno.Contains(value, StringComparison.InvariantCultureIgnoreCase)) ||
-            (!string.IsNullOrEmpty(m.MarcaProveedor) && m.MarcaProveedor.Contains(value, StringComparison.InvariantCultureIgnoreCase))
+            (!string.IsNullOrEmpty(m.NombreColorDiseno) && m.NombreColorDiseno.Contains(filtro, StringComparison.InvariantCultureIgnoreCase)) ||
+            (!string.IsNullOrEmpty(m.NombreCategoria) && m.NombreCategoria.Contains(filtro, StringComparison.InvariantCultureIgnoreCase)) ||
+            (!string.IsNullOrEmpty(m.EspesorDisponible) && m.EspesorDisponible.Contains(filtro, StringComparison.InvariantCultureIgnoreCase)) ||
+            (!string.IsNullOrEmpty(m.Acabado) && m.Acabado.Contains(filtro, StringComparison.InvariantCultureIgnoreCase)) ||
+            (!string.IsNullOrEmpty(m.MarcaProveedor) && m.MarcaProveedor.Contains(filtro, StringComparison.InvariantCultureIgnoreCase))
         );
 
         return Task.FromResult(resultados);
@@ -887,7 +969,7 @@
 
         if (_materialSeleccionado.Stock <= 0)
         {
-            _avisoStockMaterial = $"No se puede enlazar '{_materialSeleccionado.NombreColorDiseno}': sin stock disponible.";
+            _avisoStockMaterial = $"No se puede enlazar '{FormatearMaterialBase(_materialSeleccionado)}': sin stock disponible.";
             Console.WriteLine(_avisoStockMaterial);
             return;
         }
@@ -895,7 +977,7 @@
         int disponibleRestante = ObtenerStockDisponibleRestante(_materialSeleccionado);
         if (_cantidadMaterial > disponibleRestante)
         {
-            _avisoStockMaterial = $"Stock insuficiente para '{_materialSeleccionado.NombreColorDiseno}'. Disponible restante: {disponibleRestante}.";
+            _avisoStockMaterial = $"Stock insuficiente para '{FormatearMaterialBase(_materialSeleccionado)}'. Disponible restante: {disponibleRestante}.";
             Console.WriteLine(_avisoStockMaterial);
             return;
         }
@@ -924,9 +1006,9 @@
     {
         _mensajeErrorInline = null;
 
-        if (_proyectoSeleccionadoId <= 0)
+        if (_proyectoSeleccionadoId <= 0 || !_proyectos.Any(p => p.ProyectoId == _proyectoSeleccionadoId))
         {
-            _mensajeErrorInline = "Seleccioná un proyecto antes de registrar la medición.";
+            _mensajeErrorInline = "Seleccioná un proyecto activo válido antes de registrar la medición.";
             return;
         }
 
@@ -986,7 +1068,8 @@
                 if (!responseMat.IsSuccessStatusCode)
                 {
                     var errMat = await responseMat.Content.ReadAsStringAsync();
-                    var nombreMat = _listaMaterialesCatalogo.FirstOrDefault(m => m.MaterialId == matReq.MaterialId)?.NombreColorDiseno ?? $"Material #{matReq.MaterialId}";
+                    var infoMat = _listaMaterialesCatalogo.FirstOrDefault(m => m.MaterialId == matReq.MaterialId);
+                    var nombreMat = infoMat is not null ? FormatearMaterialBase(infoMat) : $"Material #{matReq.MaterialId}";
                     fallosMateriales.Add(string.IsNullOrWhiteSpace(errMat)
                         ? $"{nombreMat} (cant. {matReq.Cantidad}): sin stock o error del servidor."
                         : $"{nombreMat}: {errMat}");

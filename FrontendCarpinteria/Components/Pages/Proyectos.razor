@@ -164,6 +164,24 @@
                 <EditForm Model="@modeloEdicion" OnValidSubmit="GuardarEdicionProyecto">
                     <DataAnnotationsValidator />
 
+                    @if (_proyectoEditadoEstabaFinalizado)
+                    {
+                        <MudAlert Severity="Severity.Warning"
+                                  Variant="Variant.Outlined"
+                                  Dense="true"
+                                  Class="mb-3 rounded-lg">
+                            <div style="font-size: 12px;">
+                                Este proyecto ya figura <strong>Finalizado</strong>. Si es una obra nueva, conviene crear una <strong>Nueva Orden de Trabajo</strong> para no pisar datos anteriores.
+                                <MudCheckBox T="bool"
+                                             @bind-Value="_confirmarEdicionFinalizado"
+                                             Dense="true"
+                                             Class="ma-0 mt-1">
+                                    <span style="font-size: 12px;">Entiendo, editar este proyecto cerrado</span>
+                                </MudCheckBox>
+                            </div>
+                        </MudAlert>
+                    }
+
                     <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Nombre del Proyecto / Amoblamiento</MudText>
                     <MudTextField T="string" @bind-Value="modeloEdicion.NombreProyecto" Placeholder="Ej. Bajo Mesada y Alacena" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
 
@@ -235,7 +253,11 @@
                     <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Observaciones / Notas</MudText>
                     <MudTextField T="string" @bind-Value="modeloEdicion.Observaciones" Placeholder="Detalles adicionales..." Variant="Variant.Outlined" Lines="2" Margin="Margin.Dense" Class="mb-4" />
 
-                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" FullWidth="true" Disabled="@guardando" Class="btn-guardar py-3">
+                    <MudButton ButtonType="ButtonType.Submit"
+                               Variant="Variant.Filled"
+                               FullWidth="true"
+                               Disabled="@(guardando || (_proyectoEditadoEstabaFinalizado && !_confirmarEdicionFinalizado))"
+                               Class="btn-guardar py-3">
                         @if (guardando)
                         {
                             <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="text-white" />
@@ -505,6 +527,8 @@
     private bool mostrarModal = false;
     private bool esEdicion = false;
     private int proyectoIdActual = 0;
+    private bool _proyectoEditadoEstabaFinalizado = false;
+    private bool _confirmarEdicionFinalizado = false;
 
     private CrearProyectoRequest modeloNuevo = new();
     private ActualizarProyectoRequest modeloEdicion = new();
@@ -525,6 +549,10 @@
 
         await Task.WhenAll(CargarProyectos(), CargarClientes(), CargarUsuarios());
     }
+
+    private static bool EsProyectoFinalizado(ProyectoListadoResponse p) =>
+        !string.IsNullOrWhiteSpace(p.EstadoTaller) &&
+        p.EstadoTaller.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase);
 
     private HttpRequestMessage CrearRequestConToken(HttpMethod method, string url)
     {
@@ -566,7 +594,9 @@
                     if (item != null) lista.Add(item);
                 }
 
-                proyectos = lista;
+                proyectos = lista
+                    .OrderByDescending(p => p.ProyectoId)
+                    .ToList();
             }
             else
             {
@@ -778,6 +808,8 @@
         usuarioSeleccionado = null;
         esEdicion = false;
         proyectoIdActual = 0;
+        _proyectoEditadoEstabaFinalizado = false;
+        _confirmarEdicionFinalizado = false;
         mostrarModal = true;
     }
 
@@ -801,13 +833,19 @@
 
         esEdicion = true;
         proyectoIdActual = proj.ProyectoId;
+        _proyectoEditadoEstabaFinalizado = EsProyectoFinalizado(proj);
+        _confirmarEdicionFinalizado = false;
         mostrarModal = true;
     }
 
     private void CerrarModal()
     {
         if (!guardando)
+        {
             mostrarModal = false;
+            _proyectoEditadoEstabaFinalizado = false;
+            _confirmarEdicionFinalizado = false;
+        }
     }
 
     private async Task GuardarNuevoProyecto()
@@ -856,6 +894,9 @@
         {
             return;
         }
+
+        if (_proyectoEditadoEstabaFinalizado && !_confirmarEdicionFinalizado)
+            return;
 
         try
         {

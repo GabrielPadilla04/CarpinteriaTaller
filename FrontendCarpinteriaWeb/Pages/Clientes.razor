@@ -109,7 +109,7 @@
         try
         {
             _cargando = true;
-            _clientes = await Http.GetFromJsonAsync<List<ClienteResponse>>("api/clientes?page=1&pageSize=50") ?? new();
+            _clientes = await Http.GetFromJsonAsync<List<ClienteResponse>>("api/clientes?page=1&pageSize=200") ?? new();
         }
         catch (Exception ex)
         {
@@ -124,7 +124,12 @@
 
     private async Task AbrirModalCliente(ClienteResponse? cliente = null)
     {
-        var parameters = new DialogParameters();
+        var parameters = new DialogParameters
+        {
+            [nameof(ModalCliente.ClientesExistentes)] = _clientes,
+            [nameof(ModalCliente.ClienteIdEdicion)] = cliente?.ClienteId ?? 0
+        };
+
         if (cliente != null)
         {
             parameters.Add(nameof(ModalCliente.ClienteEdicion), cliente);

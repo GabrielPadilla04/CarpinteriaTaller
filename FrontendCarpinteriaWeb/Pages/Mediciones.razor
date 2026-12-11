@@ -16,8 +16,9 @@
             </div>
 
             <button type="button"
-                    class="btn btn-dark d-flex align-items-center gap-2 px-3 py-2 rounded-3 shadow-sm"
+                    class="btn btn-dark d-flex align-center gap-2 px-3 py-2 rounded-3 shadow-sm"
                     style="background-color: #181c24; white-space: nowrap;"
+                    disabled="@(!_proyectos.Any() && !_ambientes.Any())"
                     @onclick="@(() => AbrirModalNuevo())">
                 <i class="bi bi-plus-lg"></i>
                 <span class="fw-semibold small">Nueva Medición</span>
@@ -51,7 +52,7 @@
                 <div class="col-12 col-sm-6 col-md-3">
                     <label class="form-label small fw-semibold text-muted mb-1">Proyecto</label>
                     <select class="form-select" @bind="_filtroProyectoId" @bind:after="OnCambioFiltroProyecto">
-                        <option value="0">Todos los proyectos</option>
+                        <option value="0">Todos los proyectos activos</option>
                         @foreach (var proy in ProyectosFiltro)
                         {
                             <option value="@proy.Id">@proy.NombreEtiqueta</option>
@@ -115,7 +116,7 @@
         {
             <MudPaper Elevation="0" Class="pa-4" Style="background-color: white; border-radius: 14px; border: 1px solid #e5e7eb;">
                 <MudText Typo="Typo.body2" Align="Align.Center" Class="pa-6" Style="color: #6b7280;">
-                    No hay mediciones registradas con los filtros actuales.
+                    No hay mediciones registradas en proyectos activos con los filtros actuales.
                 </MudText>
             </MudPaper>
         }
@@ -328,7 +329,7 @@
             @if (_ambientes.Count > 0)
             {
                 <div class="mb-2">
-                    <label class="form-label fw-semibold small text-dark">Ambiente</label>
+                    <label class="form-label fw-semibold small text-dark">Ambiente (proyectos activos)</label>
                     <select class="form-select" @bind="_formAmbienteId">
                         <option value="0" disabled>Seleccione un ambiente...</option>
                         @foreach (var amb in _ambientes)
@@ -419,7 +420,7 @@
             @if (_proyectos.Count > 0 && _matProyectoId <= 0)
             {
                 <div class="mb-3">
-                    <label class="form-label fw-semibold small text-dark">Seleccionar Proyecto</label>
+                    <label class="form-label fw-semibold small text-dark">Seleccionar Proyecto Activo</label>
                     <select class="form-select" @bind="_matProyectoId" @bind:after="OnCambioProyectoModalMateriales">
                         <option value="0" disabled>Seleccione un proyecto...</option>
                         @foreach (var p in _proyectos)
@@ -609,6 +610,7 @@
     private List<MedicionRow> _mediciones = new();
     private List<AmbienteItem> _ambientes = new();
     private List<ProyectoItem> _proyectos = new();
+    private HashSet<int> _proyectosFinalizadosIds = new();
     private List<MaterialCatalogoItem> _materialesCatalogo = new();
     private List<MaterialVinculadoRow> _materialesVinculados = new();
     private Dictionary<int, string> _clientesPorId = new();
@@ -709,18 +711,19 @@
             foreach (var p in _proyectos) dict[p.Id] = p;
             foreach (var a in _ambientes)
             {
-                if (a.ProyectoId > 0 && !dict.ContainsKey(a.ProyectoId))
+                if (a.ProyectoId > 0 && !EsProyectoFinalizado(a.ProyectoId) && !dict.ContainsKey(a.ProyectoId))
                     dict[a.ProyectoId] = new ProyectoItem(a.ProyectoId, a.NombreProyecto, a.NombreCliente);
             }
             foreach (var m in _mediciones)
             {
-                if (m.ProyectoId > 0 && !dict.ContainsKey(m.ProyectoId))
+                if (m.ProyectoId > 0 && !EsProyectoFinalizado(m.ProyectoId) && !dict.ContainsKey(m.ProyectoId))
                     dict[m.ProyectoId] = new ProyectoItem(m.ProyectoId, m.NombreProyecto, m.NombreCliente);
             }
             return dict.Values
-                .Where(p => string.IsNullOrWhiteSpace(_filtroCliente)
-                    || string.Equals(p.NombreCliente, _filtroCliente, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(p => p.NombreEtiqueta);
+                .Where(p => !EsProyectoFinalizado(p.Id)
+                    && (string.IsNullOrWhiteSpace(_filtroCliente)
+                        || string.Equals(p.NombreCliente, _filtroCliente, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(p => p.Id);
         }
     }
 
@@ -732,11 +735,12 @@
             foreach (var a in _ambientes) dict[a.Id] = a;
             foreach (var m in _mediciones)
             {
-                if (!dict.ContainsKey(m.AmbienteId))
+                if (!EsProyectoFinalizado(m.ProyectoId) && !dict.ContainsKey(m.AmbienteId))
                     dict[m.AmbienteId] = new AmbienteItem(m.AmbienteId, m.ProyectoId, m.NombreAmbiente, m.NombreProyecto, m.NombreCliente);
             }
             return dict.Values
-                .Where(a => (_filtroProyectoId == 0 || a.ProyectoId == _filtroProyectoId)
+                .Where(a => !EsProyectoFinalizado(a.ProyectoId)
+                    && (_filtroProyectoId == 0 || a.ProyectoId == _filtroProyectoId)
                     && (string.IsNullOrWhiteSpace(_filtroCliente)
                         || string.Equals(a.NombreCliente, _filtroCliente, StringComparison.OrdinalIgnoreCase)))
                 .OrderBy(a => a.NombreEtiqueta);
@@ -746,6 +750,8 @@
     private IEnumerable<MedicionRow> MedicionesFiltradas =>
         _mediciones.Where(m =>
         {
+            if (EsProyectoFinalizado(m.ProyectoId)) return false;
+
             if (!string.IsNullOrWhiteSpace(_filtroCliente)
                 && !string.Equals(m.NombreCliente, _filtroCliente, StringComparison.OrdinalIgnoreCase))
                 return false;
@@ -803,6 +809,21 @@
         await Task.WhenAll(CargarClientes(), CargarProyectos(), CargarAmbientes(), CargarMaterialesCatalogo());
         ResolverRelaciones();
         await CargarMediciones();
+    }
+
+    private bool EsProyectoFinalizado(int proyectoId) =>
+        proyectoId > 0 && _proyectosFinalizadosIds.Contains(proyectoId);
+
+    private static bool EsElementoFinalizado(JsonElement el)
+    {
+        int estadoTallerId = LeerInt(el, "estadoTallerId", "estado_taller_id");
+        if (estadoTallerId == 7) return true;
+
+        string estadoTaller = LeerString(el, "estadoTaller", "nombreEstadoTaller", "estado_taller");
+        if (estadoTaller.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase)) return true;
+
+        string estadoProy = LeerString(el, "nombreEstado", "estado");
+        return estadoProy.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase);
     }
 
     private static double CalcularSuperficieM2(int altoMm, int anchoMm)
@@ -920,28 +941,39 @@
 
             var json = await res.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(json);
-            var lista = new List<ProyectoItem>();
+            var listaActivos = new List<ProyectoItem>();
+            var finalizadosSet = new HashSet<int>();
 
             foreach (var item in ExtraerArray(doc.RootElement))
             {
                 int id = LeerInt(item, "proyectoId", "id");
+                if (id <= 0) continue;
+
+                if (EsElementoFinalizado(item))
+                {
+                    finalizadosSet.Add(id);
+                    continue;
+                }
+
                 string nombre = LeerString(item, "nombreProyecto", "nombre");
                 int clienteId = LeerInt(item, "clienteId");
                 string cliente = LeerString(item, "nombreCliente", "clienteNombre");
                 if (string.IsNullOrWhiteSpace(cliente) && clienteId > 0 && _clientesPorId.TryGetValue(clienteId, out var cNom))
                     cliente = cNom;
 
-                if (id > 0 && !string.IsNullOrWhiteSpace(nombre))
+                if (!string.IsNullOrWhiteSpace(nombre))
                 {
-                    lista.Add(new ProyectoItem(id, nombre, cliente));
+                    listaActivos.Add(new ProyectoItem(id, nombre, cliente));
                 }
             }
 
-            _proyectos = lista;
+            _proyectosFinalizadosIds = finalizadosSet;
+            _proyectos = listaActivos.OrderByDescending(p => p.Id).ToList();
         }
         catch
         {
             _proyectos = new();
+            _proyectosFinalizadosIds = new();
         }
     }
 
@@ -964,6 +996,8 @@
                 {
                     int id = LeerInt(item, "ambienteId", "id");
                     int proyectoId = LeerInt(item, "proyectoId");
+                    if (proyectoId > 0 && EsProyectoFinalizado(proyectoId)) continue;
+
                     string nombre = LeerString(item, "nombreAmbiente", "nombre", "descripcion");
                     if (string.IsNullOrWhiteSpace(nombre)) nombre = $"Ambiente #{id}";
                     string proyecto = LeerString(item, "nombreProyecto", "proyectoNombre");
@@ -1033,19 +1067,21 @@
     {
         if (_ambientes.Count == 0) return;
 
-        _ambientes = _ambientes.Select(a =>
-        {
-            var proy = _proyectos.FirstOrDefault(p => p.Id == a.ProyectoId);
-            string nombreProy = !string.IsNullOrWhiteSpace(a.NombreProyecto)
-                ? a.NombreProyecto
-                : (proy?.Nombre ?? string.Empty);
+        _ambientes = _ambientes
+            .Where(a => !EsProyectoFinalizado(a.ProyectoId))
+            .Select(a =>
+            {
+                var proy = _proyectos.FirstOrDefault(p => p.Id == a.ProyectoId);
+                string nombreProy = !string.IsNullOrWhiteSpace(a.NombreProyecto)
+                    ? a.NombreProyecto
+                    : (proy?.Nombre ?? string.Empty);
 
-            string nombreCli = !string.IsNullOrWhiteSpace(a.NombreCliente)
-                ? a.NombreCliente
-                : (proy?.NombreCliente ?? string.Empty);
+                string nombreCli = !string.IsNullOrWhiteSpace(a.NombreCliente)
+                    ? a.NombreCliente
+                    : (proy?.NombreCliente ?? string.Empty);
 
-            return a with { NombreProyecto = nombreProy, NombreCliente = nombreCli };
-        }).ToList();
+                return a with { NombreProyecto = nombreProy, NombreCliente = nombreCli };
+            }).ToList();
     }
 
     private async Task CargarMediciones()
@@ -1073,12 +1109,14 @@
                 int ambienteId = LeerInt(item, "ambienteId");
                 var amb = _ambientes.FirstOrDefault(a => a.Id == ambienteId);
 
+                int proyectoId = LeerInt(item, "proyectoId");
+                if (proyectoId <= 0 && amb is not null) proyectoId = amb.ProyectoId;
+                if (EsProyectoFinalizado(proyectoId)) continue;
+
                 string nombreAmbiente = LeerString(item, "nombreAmbiente", "ambienteNombre");
                 if (string.IsNullOrWhiteSpace(nombreAmbiente))
                     nombreAmbiente = amb?.Nombre ?? $"Ambiente #{ambienteId}";
 
-                int proyectoId = LeerInt(item, "proyectoId");
-                if (proyectoId <= 0 && amb is not null) proyectoId = amb.ProyectoId;
                 var proy = _proyectos.FirstOrDefault(p => p.Id == proyectoId);
 
                 string nombreProyecto = LeerString(item, "nombreProyecto", "proyectoNombre");
@@ -1107,7 +1145,7 @@
                     etiqueta, altoMm, anchoMm, profundidadMm, ubicacion, notas));
             }
 
-            _mediciones = lista;
+            _mediciones = lista.OrderByDescending(m => m.MedicionId).ToList();
         }
         catch (Exception ex)
         {
@@ -1124,7 +1162,7 @@
         _esEdicion = false;
         _medicionEditandoId = 0;
 
-        if (_filtroAmbienteId > 0)
+        if (_filtroAmbienteId > 0 && _ambientes.Any(a => a.Id == _filtroAmbienteId))
             _formAmbienteId = _filtroAmbienteId;
         else if (_filtroProyectoId > 0)
             _formAmbienteId = _ambientes.FirstOrDefault(a => a.ProyectoId == _filtroProyectoId)?.Id ?? (_ambientes.FirstOrDefault()?.Id ?? 0);
@@ -1142,6 +1180,12 @@
 
     private void AbrirModalEditar(MedicionRow row)
     {
+        if (EsProyectoFinalizado(row.ProyectoId))
+        {
+            Snackbar.Add("Este proyecto ya está finalizado y no permite editar mediciones.", Severity.Warning);
+            return;
+        }
+
         _esEdicion = true;
         _medicionEditandoId = row.MedicionId;
         _formAmbienteId = row.AmbienteId;
@@ -1156,6 +1200,12 @@
 
     private void DuplicarMedicion(MedicionRow row)
     {
+        if (EsProyectoFinalizado(row.ProyectoId))
+        {
+            Snackbar.Add("No se pueden duplicar mediciones hacia un proyecto finalizado.", Severity.Warning);
+            return;
+        }
+
         _esEdicion = false;
         _medicionEditandoId = 0;
         _formAmbienteId = row.AmbienteId;
@@ -1172,6 +1222,12 @@
 
     private async Task AbrirModalMateriales(MedicionRow row)
     {
+        if (EsProyectoFinalizado(row.ProyectoId))
+        {
+            Snackbar.Add("Este proyecto ya está finalizado.", Severity.Warning);
+            return;
+        }
+
         _matProyectoId = row.ProyectoId;
         _matProyectoNombre = row.NombreProyecto;
         _matClienteNombre = row.NombreCliente;
@@ -1189,6 +1245,12 @@
 
     private async Task OnCambioProyectoModalMateriales()
     {
+        if (EsProyectoFinalizado(_matProyectoId))
+        {
+            _matProyectoId = _proyectos.FirstOrDefault()?.Id ?? 0;
+            Snackbar.Add("Los proyectos finalizados están excluidos.", Severity.Warning);
+        }
+
         var proy = _proyectos.FirstOrDefault(p => p.Id == _matProyectoId);
         if (proy is not null)
         {
@@ -1256,9 +1318,9 @@
 
     private async Task VincularMaterial()
     {
-        if (_matProyectoId <= 0)
+        if (_matProyectoId <= 0 || EsProyectoFinalizado(_matProyectoId))
         {
-            Snackbar.Add("No se pudo identificar el proyecto de destino.", Severity.Warning);
+            Snackbar.Add("Seleccioná un proyecto activo válido.", Severity.Warning);
             return;
         }
 
@@ -1351,6 +1413,12 @@
 
     private async Task QuitarMaterialVinculado(MaterialVinculadoRow row)
     {
+        if (EsProyectoFinalizado(row.ProyectoId))
+        {
+            Snackbar.Add("No se pueden modificar materiales de un proyecto finalizado.", Severity.Warning);
+            return;
+        }
+
         try
         {
             _guardandoMaterial = true;
@@ -1385,6 +1453,13 @@
         if (_formAmbienteId <= 0 || string.IsNullOrWhiteSpace(_formEtiquetaModulo))
         {
             Snackbar.Add("Ingresá un ambiente válido y la etiqueta del módulo.", Severity.Warning);
+            return;
+        }
+
+        var ambElegido = AmbienteModalActual;
+        if (ambElegido is not null && EsProyectoFinalizado(ambElegido.ProyectoId))
+        {
+            Snackbar.Add("El ambiente seleccionado pertenece a un proyecto finalizado.", Severity.Warning);
             return;
         }
 
@@ -1433,6 +1508,12 @@
 
     private async Task EliminarMedicion(MedicionRow row)
     {
+        if (EsProyectoFinalizado(row.ProyectoId))
+        {
+            Snackbar.Add("No se pueden eliminar mediciones de un proyecto finalizado.", Severity.Warning);
+            return;
+        }
+
         try
         {
             _guardando = true;

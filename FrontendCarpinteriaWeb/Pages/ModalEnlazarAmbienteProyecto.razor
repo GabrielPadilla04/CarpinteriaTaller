@@ -8,60 +8,69 @@
 
 <MudDialog>
     <DialogContent>
-        <div class="mb-3">
-            <label class="form-label fw-semibold small text-dark">Proyecto *</label>
-            <select class="form-select" @bind="_proyectoId" @bind:after="OnCambioProyecto" disabled="@(_cargando || _guardando)">
-                <option value="0" disabled>Seleccione un proyecto...</option>
-                @foreach (var p in Proyectos)
-                {
-                    <option value="@p.ProyectoId">@EtiquetaProyecto(p)</option>
-                }
-            </select>
-        </div>
-
-        @if (_proyectoId > 0)
+        @if (!ProyectosActivos.Any())
         {
-            <div class="p-3 rounded-3 bg-light border mb-3">
-                <div class="small fw-semibold text-dark mb-2">Ambientes ya enlazados a este proyecto</div>
-                @if (_cargando)
-                {
-                    <div class="small text-muted">Cargando...</div>
-                }
-                else if (_enlazados.Count == 0)
-                {
-                    <div class="small text-muted">Este proyecto todavía no tiene ambientes enlazados.</div>
-                }
-                else
-                {
-                    <div class="d-flex flex-wrap gap-1">
-                        @foreach (var amb in _enlazados)
-                        {
-                            <span class="badge bg-success text-white px-2 py-1">✓ @amb</span>
-                        }
-                    </div>
-                }
+            <div class="alert alert-warning small mb-0" role="alert">
+                No hay proyectos activos disponibles para enlazar ambientes (los proyectos finalizados quedan excluidos).
             </div>
-
-            <div class="mb-2">
-                <label class="form-label fw-semibold small text-dark">Ambiente disponible para enlazar *</label>
-                <select class="form-select" @bind="_ambienteSeleccionado" disabled="@(_cargando || _guardando)">
-                    <option value="">Seleccione un ambiente...</option>
-                    @foreach (var opc in OpcionesParaEnlazar)
+        }
+        else
+        {
+            <div class="mb-3">
+                <label class="form-label fw-semibold small text-dark">Proyecto *</label>
+                <select class="form-select" @bind="_proyectoId" @bind:after="OnCambioProyecto" disabled="@(_cargando || _guardando)">
+                    <option value="0" disabled>Seleccione un proyecto...</option>
+                    @foreach (var p in ProyectosActivos)
                     {
-                        bool yaEnProyecto = _enlazados.Any(e => Normalizar(e) == Normalizar(opc));
-                        <option value="@opc" disabled="@yaEnProyecto">
-                            @(yaEnProyecto ? $"{opc} (ya enlazado)" : opc)
-                        </option>
+                        <option value="@p.ProyectoId">@EtiquetaProyecto(p)</option>
                     }
                 </select>
             </div>
+
+            @if (_proyectoId > 0)
+            {
+                <div class="p-3 rounded-3 bg-light border mb-3">
+                    <div class="small fw-semibold text-dark mb-2">Ambientes ya enlazados a este proyecto</div>
+                    @if (_cargando)
+                    {
+                        <div class="small text-muted">Cargando...</div>
+                    }
+                    else if (_enlazados.Count == 0)
+                    {
+                        <div class="small text-muted">Este proyecto todavía no tiene ambientes enlazados.</div>
+                    }
+                    else
+                    {
+                        <div class="d-flex flex-wrap gap-1">
+                            @foreach (var amb in _enlazados)
+                            {
+                                <span class="badge bg-success text-white px-2 py-1">✓ @amb</span>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label fw-semibold small text-dark">Ambiente disponible para enlazar *</label>
+                    <select class="form-select" @bind="_ambienteSeleccionado" disabled="@(_cargando || _guardando)">
+                        <option value="">Seleccione un ambiente...</option>
+                        @foreach (var opc in OpcionesParaEnlazar)
+                        {
+                            bool yaEnProyecto = _enlazados.Any(e => Normalizar(e) == Normalizar(opc));
+                            <option value="@opc" disabled="@yaEnProyecto">
+                                @(yaEnProyecto ? $"{opc} (ya enlazado)" : opc)
+                            </option>
+                        }
+                    </select>
+                </div>
+            }
         }
     </DialogContent>
     <DialogActions>
         <button type="button" class="btn btn-outline-secondary btn-sm px-3 rounded-2" @onclick="Cerrar" disabled="@_guardando">
             Cerrar
         </button>
-        <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="Enlazar" disabled="@(_guardando || _cargando)">
+        <button type="button" class="btn btn-dark btn-sm px-3 rounded-2" @onclick="Enlazar" disabled="@(_guardando || _cargando || !ProyectosActivos.Any())">
             @if (_guardando)
             {
                 <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
@@ -95,6 +104,18 @@
     private bool _guardando = false;
     private bool _huboCambios = false;
 
+    private static bool EsProyectoFinalizado(ProyectoListadoResponse p) =>
+        (!string.IsNullOrWhiteSpace(p.EstadoTaller) &&
+         p.EstadoTaller.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase)) ||
+        (!string.IsNullOrWhiteSpace(p.NombreEstado) &&
+         p.NombreEstado.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase));
+
+    private List<ProyectoListadoResponse> ProyectosActivos =>
+        Proyectos
+            .Where(p => p.ProyectoId > 0 && !EsProyectoFinalizado(p))
+            .OrderByDescending(p => p.ProyectoId)
+            .ToList();
+
     private IEnumerable<string> OpcionesParaEnlazar =>
         AmbientesBase
             .Concat(_historicos)
@@ -107,7 +128,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _proyectoId = Proyectos.FirstOrDefault()?.ProyectoId ?? 0;
+        _proyectoId = ProyectosActivos.FirstOrDefault()?.ProyectoId ?? 0;
         if (_proyectoId > 0)
             await CargarAmbientes();
     }
@@ -180,9 +201,9 @@
 
     private async Task Enlazar()
     {
-        if (_proyectoId <= 0)
+        if (_proyectoId <= 0 || !ProyectosActivos.Any(p => p.ProyectoId == _proyectoId))
         {
-            Snackbar.Add("Seleccioná un proyecto.", Severity.Warning);
+            Snackbar.Add("Seleccioná un proyecto activo válido.", Severity.Warning);
             return;
         }
 

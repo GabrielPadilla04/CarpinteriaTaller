@@ -1,11 +1,11 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using FrontendCarpinteria.DTOs;
 using FrontendCarpinteria.Models;
-using System.Net.Http.Json;
 using Microsoft.Maui.Storage;
-using System.Threading.Tasks;
 
 namespace FrontendCarpinteria.Services
 {
@@ -13,8 +13,14 @@ namespace FrontendCarpinteria.Services
     {
         private readonly HttpClient _httpClient;
 
-        // Variable en memoria para acceso ultrarrápido sin demoras de escritura en disco
         private static string? _tokenActual;
+        private static string? _refreshTokenActual;
+        private static readonly SemaphoreSlim _refreshLock = new(1, 1);
+
+        private const string TokenKey = "auth_token";
+        private const string TokenFallbackKey = "auth_token_fallback";
+        private const string RefreshTokenKey = "auth_refresh_token";
+        private const string RefreshTokenFallbackKey = "auth_refresh_token_fallback";
 
         public AuthService(HttpClient httpClient)
         {
@@ -25,7 +31,6 @@ namespace FrontendCarpinteria.Services
         {
             var loginData = new LoginRequest { Email = email, Password = password };
 
-            // Apunta al endpoint real api/Auth/login de tu AuthController
             var response = await _httpClient.PostAsJsonAsync("api/Auth/login", loginData);
 
             if (response.IsSuccessStatusCode)
@@ -33,19 +38,7 @@ namespace FrontendCarpinteria.Services
                 var resultado = await response.Content.ReadFromJsonAsync<LoginResponse>();
                 if (resultado != null && !string.IsNullOrEmpty(resultado.Token))
                 {
-                    // Guardamos primero en memoria para disponibilidad inmediata
-                    _tokenActual = resultado.Token;
-
-                    // Intentamos guardar en SecureStorage, con respaldo en Preferences por compatibilidad de plataforma
-                    try
-                    {
-                        await SecureStorage.Default.SetAsync("auth_token", resultado.Token);
-                    }
-                    catch
-                    {
-                        Preferences.Default.Set("auth_token_fallback", resultado.Token);
-                    }
-
+                    await GuardarSesionAsync(resultado.Token, resultado.RefreshToken);
                     return true;
                 }
             }
@@ -53,9 +46,60 @@ namespace FrontendCarpinteria.Services
             return false;
         }
 
+        public async Task<bool> RefrescarTokenAsync()
+        {
+            await _refreshLock.WaitAsync();
+            try
+            {
+                var refreshToken = await ObtenerRefreshTokenAsync();
+                if (string.IsNullOrWhiteSpace(refreshToken))
+                {
+                    return false;
+                }
+
+                var request = new HttpRequestMessage(HttpMethod.Post, "api/Auth/refresh")
+                {
+                    Content = JsonContent.Create(new { RefreshToken = refreshToken })
+                };
+                request.Headers.Add("X-Skip-Refresh", "true");
+
+                var response = await _httpClient.SendAsync(request);
+                if (!response.IsSuccessStatusCode)
+                {
+                    if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
+                        response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                    {
+                        await LimpiarSesionLocalAsync();
+                    }
+                    return false;
+                }
+
+                var renovado = await response.Content.ReadFromJsonAsync<LoginResponse>();
+                if (renovado == null || string.IsNullOrWhiteSpace(renovado.Token))
+                {
+                    await LimpiarSesionLocalAsync();
+                    return false;
+                }
+
+                var nuevoRefresh = !string.IsNullOrWhiteSpace(renovado.RefreshToken)
+                    ? renovado.RefreshToken
+                    : refreshToken;
+
+                await GuardarSesionAsync(renovado.Token, nuevoRefresh);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                _refreshLock.Release();
+            }
+        }
+
         public async Task<bool> RegisterAsync(RegisterRequest model)
         {
-            // Apunta al endpoint de registro del backend
             var response = await _httpClient.PostAsJsonAsync("api/Auth/register", model);
             return response.IsSuccessStatusCode;
         }
@@ -81,41 +125,113 @@ namespace FrontendCarpinteria.Services
 
         public async Task LogoutAsync()
         {
-            _tokenActual = null;
-            try
+            var refreshToken = await ObtenerRefreshTokenAsync();
+            if (!string.IsNullOrWhiteSpace(refreshToken))
             {
-                SecureStorage.Default.Remove("auth_token");
+                try
+                {
+                    var request = new HttpRequestMessage(HttpMethod.Post, "api/Auth/logout")
+                    {
+                        Content = JsonContent.Create(new { RefreshToken = refreshToken })
+                    };
+                    request.Headers.Add("X-Skip-Refresh", "true");
+                    await _httpClient.SendAsync(request);
+                }
+                catch { }
             }
-            catch { }
 
-            Preferences.Default.Remove("auth_token_fallback");
-            await Task.CompletedTask;
+            await LimpiarSesionLocalAsync();
         }
 
         public async Task<string?> ObtenerTokenAsync()
         {
-            // Si ya lo tenemos en memoria, lo devolvemos al instante
             if (!string.IsNullOrEmpty(_tokenActual))
             {
                 return _tokenActual;
             }
 
-            // Intentamos leer del almacenamiento seguro, y si no, del respaldo local
+            _tokenActual = await LeerValorAsync(TokenKey, TokenFallbackKey);
+            return _tokenActual;
+        }
+
+        public async Task<string?> ObtenerRefreshTokenAsync()
+        {
+            if (!string.IsNullOrEmpty(_refreshTokenActual))
+            {
+                return _refreshTokenActual;
+            }
+
+            _refreshTokenActual = await LeerValorAsync(RefreshTokenKey, RefreshTokenFallbackKey);
+            return _refreshTokenActual;
+        }
+
+        private static async Task GuardarSesionAsync(string accessToken, string? refreshToken)
+        {
+            _tokenActual = accessToken;
+            await GuardarValorAsync(TokenKey, TokenFallbackKey, accessToken);
+
+            if (!string.IsNullOrWhiteSpace(refreshToken))
+            {
+                _refreshTokenActual = refreshToken;
+                await GuardarValorAsync(RefreshTokenKey, RefreshTokenFallbackKey, refreshToken);
+            }
+        }
+
+        private static async Task LimpiarSesionLocalAsync()
+        {
+            _tokenActual = null;
+            _refreshTokenActual = null;
+
             try
             {
-                _tokenActual = await SecureStorage.Default.GetAsync("auth_token");
+                SecureStorage.Default.Remove(TokenKey);
+            }
+            catch { }
+
+            try
+            {
+                SecureStorage.Default.Remove(RefreshTokenKey);
+            }
+            catch { }
+
+            Preferences.Default.Remove(TokenFallbackKey);
+            Preferences.Default.Remove(RefreshTokenFallbackKey);
+            await Task.CompletedTask;
+        }
+
+        private static async Task GuardarValorAsync(string secureKey, string fallbackKey, string valor)
+        {
+            try
+            {
+                await SecureStorage.Default.SetAsync(secureKey, valor);
+                Preferences.Default.Remove(fallbackKey);
             }
             catch
             {
-                _tokenActual = null;
+                Preferences.Default.Set(fallbackKey, valor);
             }
+        }
 
-            if (string.IsNullOrEmpty(_tokenActual))
+        private static async Task<string?> LeerValorAsync(string secureKey, string fallbackKey)
+        {
+            string? valor = null;
+
+            try
             {
-                _tokenActual = Preferences.Default.Get("auth_token_fallback", string.Empty);
+                valor = await SecureStorage.Default.GetAsync(secureKey);
+            }
+            catch
+            {
+                valor = null;
             }
 
-            return _tokenActual;
+            if (string.IsNullOrEmpty(valor))
+            {
+                var fallback = Preferences.Default.Get(fallbackKey, string.Empty);
+                valor = string.IsNullOrEmpty(fallback) ? null : fallback;
+            }
+
+            return valor;
         }
     }
 }

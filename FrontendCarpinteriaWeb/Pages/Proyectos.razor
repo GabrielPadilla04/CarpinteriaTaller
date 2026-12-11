@@ -39,10 +39,17 @@
         else
         {
             <div class="card border-0 shadow-sm rounded-4 p-4">
-                <div class="row mb-3">
+                <div class="row g-2 mb-3">
                     <div class="col-12 col-md-4">
                         <input type="text" class="form-control form-control-sm rounded-3" placeholder="Filtrar por proyecto o cliente..."
                                @bind="_filtroBusqueda" @bind:event="oninput" />
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <select class="form-select form-select-sm rounded-3" @bind="_filtroEstadoVista">
+                            <option value="todos">Todos (@_proyectos.Count)</option>
+                            <option value="activos">Activos (@_proyectosActivos.Count)</option>
+                            <option value="finalizados">Finalizados (@(_proyectos.Count - _proyectosActivos.Count))</option>
+                        </select>
                     </div>
                 </div>
 
@@ -70,15 +77,22 @@
                             <tbody>
                                 @foreach (var p in _proyectosFiltrados)
                                 {
-                                    <tr>
-                                        <td class="fw-semibold text-dark">@p.NombreProyecto</td>
+                                    var esFinalizado = EsProyectoFinalizado(p);
+                                    <tr class="@(esFinalizado ? "table-light text-muted" : "")">
+                                        <td class="fw-semibold text-dark">
+                                            @p.NombreProyecto
+                                            @if (esFinalizado)
+                                            {
+                                                <span class="badge bg-dark-subtle text-dark border ms-1">Finalizado</span>
+                                            }
+                                        </td>
                                         <td class="text-muted">@p.NombreCliente</td>
                                         <td class="text-muted">@p.NombreResponsable</td>
                                         <td>
                                             <span class="badge bg-light text-dark border">@p.NombreEstado</span>
                                         </td>
                                         <td>
-                                            <span class="badge bg-secondary">@p.EstadoTaller</span>
+                                            <span class="badge @(esFinalizado ? "bg-dark" : "bg-secondary")">@p.EstadoTaller</span>
                                         </td>
                                         <td class="text-muted small">@p.FechaCreacion.ToString("dd/MM/yyyy")</td>
                                         <td class="text-end">
@@ -104,13 +118,30 @@
     private bool _cargando = true;
     private List<ProyectoListadoResponse> _proyectos = new();
     private string _filtroBusqueda = string.Empty;
+    private string _filtroEstadoVista = "todos";
 
-    private IEnumerable<ProyectoListadoResponse> _proyectosFiltrados =>
-        string.IsNullOrWhiteSpace(_filtroBusqueda)
-            ? _proyectos
-            : _proyectos.Where(p =>
-                p.NombreProyecto.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase) ||
-                p.NombreCliente.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase));
+    private List<ProyectoListadoResponse> _proyectosActivos =>
+        _proyectos.Where(p => !EsProyectoFinalizado(p)).ToList();
+
+    private IEnumerable<ProyectoListadoResponse> _proyectosFiltrados
+    {
+        get
+        {
+            IEnumerable<ProyectoListadoResponse> baseLista = _filtroEstadoVista switch
+            {
+                "activos" => _proyectos.Where(p => !EsProyectoFinalizado(p)),
+                "finalizados" => _proyectos.Where(EsProyectoFinalizado),
+                _ => _proyectos
+            };
+
+            if (string.IsNullOrWhiteSpace(_filtroBusqueda))
+                return baseLista;
+
+            return baseLista.Where(p =>
+                (!string.IsNullOrWhiteSpace(p.NombreProyecto) && p.NombreProyecto.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(p.NombreCliente) && p.NombreCliente.Contains(_filtroBusqueda, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -123,12 +154,19 @@
         await CargarProyectos();
     }
 
+    private static bool EsProyectoFinalizado(ProyectoListadoResponse p) =>
+        !string.IsNullOrWhiteSpace(p.EstadoTaller) &&
+        p.EstadoTaller.Trim().Equals("Finalizado", StringComparison.OrdinalIgnoreCase);
+
     private async Task CargarProyectos()
     {
         try
         {
             _cargando = true;
-            _proyectos = await Http.GetFromJsonAsync<List<ProyectoListadoResponse>>("api/proyectos?page=1&pageSize=50") ?? new();
+            var lista = await Http.GetFromJsonAsync<List<ProyectoListadoResponse>>("api/proyectos?page=1&pageSize=200") ?? new();
+            _proyectos = lista
+                .OrderByDescending(p => p.ProyectoId)
+                .ToList();
         }
         catch (Exception ex)
         {
@@ -156,7 +194,7 @@
     private async Task AbrirModalGestionAmbientes()
     {
         var parameters = new DialogParameters();
-        parameters.Add("Proyectos", _proyectos);
+        parameters.Add("Proyectos", _proyectosActivos);
 
         var options = new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true };
         var dialog = await DialogService.ShowAsync<ModalGestionAmbientes>("Ambientes", parameters, options);
@@ -171,7 +209,7 @@
     private async Task AbrirModalEnlazarAmbiente()
     {
         var parameters = new DialogParameters();
-        parameters.Add("Proyectos", _proyectos);
+        parameters.Add("Proyectos", _proyectosActivos);
 
         var options = new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true };
         var dialog = await DialogService.ShowAsync<ModalEnlazarAmbienteProyecto>("Enlazar Ambiente a Proyecto", parameters, options);

@@ -8,25 +8,39 @@
 
 <MudDialog>
     <DialogContent>
+        <div class="mb-3">
+            <label class="form-label fw-semibold small text-dark">Proyecto</label>
+            <select class="form-select form-select-sm"
+                    value="@_proyectoSeleccionadoId"
+                    @onchange="OnProyectoCambiado"
+                    disabled="@(_guardando || _cargando)">
+                <option value="0">Sin asignar a proyecto (globales / libres)</option>
+                @foreach (var p in Proyectos)
+                {
+                    <option value="@p.ProyectoId">@EtiquetaProyecto(p)</option>
+                }
+            </select>
+        </div>
+
         <div class="p-3 rounded-3 bg-light border mb-3">
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <span class="small fw-semibold text-dark">Ambientes registrados</span>
+                <span class="small fw-semibold text-dark">Ambientes del proyecto</span>
                 @if (_cargando)
                 {
                     <span class="small text-muted">Actualizando...</span>
                 }
             </div>
 
-            @if (_ambientes.Count == 0 && !_cargando)
+            @if (_ambientesFiltrados.Count == 0 && !_cargando)
             {
-                <div class="small text-muted">Todavía no hay ambientes cargados.</div>
+                <div class="small text-muted">No hay ambientes asignados a esta selección.</div>
             }
             else
             {
                 <div class="d-flex flex-column gap-1 mb-3" style="max-height: 210px; overflow-y: auto;">
-                    @foreach (var amb in _ambientes)
+                    @foreach (var amb in _ambientesFiltrados)
                     {
-                        int cantMediciones = _medicionesPorAmbiente.TryGetValue(amb.Id, out var c) ? c : 0;
+                        int cantMediciones = ObtenerCantidadMediciones(amb);
                         bool tieneMediciones = cantMediciones > 0;
                         bool editando = _editandoId == amb.Id;
 
@@ -35,7 +49,7 @@
                                 <span class="fw-semibold small text-dark">@amb.Nombre</span>
                                 @if (tieneMediciones)
                                 {
-                                    <span class="small text-muted" title="Tiene mediciones en algún proyecto; no se puede eliminar">
+                                    <span class="small text-muted" title="Tiene mediciones en este proyecto; no se puede eliminar">
                                         🔒 @cantMediciones medición(es)
                                     </span>
                                 }
@@ -57,7 +71,7 @@
                                 <button type="button"
                                         class="btn btn-sm py-0 px-2 rounded-2 @(tieneMediciones ? "btn-outline-secondary" : "btn-outline-danger")"
                                         style="font-size: 0.75rem;"
-                                        title="@(tieneMediciones ? $"No se puede eliminar: tiene {cantMediciones} medición(es) asignada(s)" : "Eliminar ambiente")"
+                                        title="@(tieneMediciones ? $"No se puede eliminar: tiene {cantMediciones} medición(es) en este proyecto" : "Eliminar ambiente")"
                                         disabled="@_guardando"
                                         @onclick="@(() => IntentarEliminar(amb, cantMediciones))">
                                     @(tieneMediciones ? "🔒" : "Eliminar")
@@ -86,20 +100,6 @@
                 </div>
             }
         </div>
-
-        @if (_editandoId == 0)
-        {
-            <div class="mb-3">
-                <label class="form-label fw-semibold small text-dark">Proyecto inicial (opcional)</label>
-                <select class="form-select form-select-sm" @bind="_proyectoIdAlta" disabled="@_guardando">
-                    <option value="0">Sin asignar a proyecto todavía</option>
-                    @foreach (var p in Proyectos)
-                    {
-                        <option value="@p.ProyectoId">@EtiquetaProyecto(p)</option>
-                    }
-                </select>
-            </div>
-        }
 
         <div class="mb-2">
             <div class="d-flex justify-content-between align-items-center mb-1">
@@ -153,18 +153,27 @@
     [Parameter] public List<ProyectoListadoResponse> Proyectos { get; set; } = new();
 
     private List<AmbienteItem> _ambientes = new();
-    private Dictionary<int, int> _medicionesPorAmbiente = new();
+    private Dictionary<(int ProyectoId, int AmbienteId), int> _medicionesPorProyectoYAmbiente = new();
+    private Dictionary<int, int> _medicionesPorAmbienteSinProyecto = new();
+
+    private int _proyectoSeleccionadoId = 0;
     private int _editandoId = 0;
     private int _editandoProyectoId = 0;
-    private int _proyectoIdAlta = 0;
     private string _nombre = string.Empty;
     private bool _cargando = false;
     private bool _guardando = false;
     private bool _huboCambios = false;
 
+    private List<AmbienteItem> _ambientesFiltrados =>
+        _ambientes
+            .Where(a => a.ProyectoId == _proyectoSeleccionadoId)
+            .OrderBy(a => a.Nombre)
+            .ThenBy(a => a.Id)
+            .ToList();
+
     protected override async Task OnInitializedAsync()
     {
-        _proyectoIdAlta = Proyectos.FirstOrDefault()?.ProyectoId ?? 0;
+        _proyectoSeleccionadoId = Proyectos.FirstOrDefault()?.ProyectoId ?? 0;
         await CargarDatos();
     }
 
@@ -178,6 +187,23 @@
 
     private static string Normalizar(string texto) =>
         Formatear(texto).ToLowerInvariant();
+
+    private void OnProyectoCambiado(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int nuevoId))
+        {
+            _proyectoSeleccionadoId = nuevoId;
+            CancelarEdicion();
+        }
+    }
+
+    private int ObtenerCantidadMediciones(AmbienteItem amb)
+    {
+        if (amb.ProyectoId > 0)
+            return _medicionesPorProyectoYAmbiente.TryGetValue((amb.ProyectoId, amb.Id), out var c) ? c : 0;
+
+        return _medicionesPorAmbienteSinProyecto.TryGetValue(amb.Id, out var total) ? total : 0;
+    }
 
     private void IniciarEdicion(AmbienteItem amb)
     {
@@ -238,7 +264,7 @@
                         lista.Add(new AmbienteItem(id, pId, nombre));
                 }
 
-                _ambientes = lista.OrderBy(a => a.Nombre).ThenBy(a => a.Id).ToList();
+                _ambientes = lista;
                 return;
             }
         }
@@ -259,19 +285,38 @@
             var json = await res.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(json);
 
-            var conteos = new Dictionary<int, int>();
+            var porProyectoYAmb = new Dictionary<(int ProyectoId, int AmbienteId), int>();
+            var porAmbTotal = new Dictionary<int, int>();
+            var proyectoPorAmbiente = _ambientes
+                .Where(a => a.ProyectoId > 0)
+                .GroupBy(a => a.Id)
+                .ToDictionary(g => g.Key, g => g.First().ProyectoId);
+
             foreach (var item in ExtraerArray(doc.RootElement))
             {
                 int ambId = LeerInt(item, "ambienteId");
-                if (ambId > 0)
-                    conteos[ambId] = conteos.GetValueOrDefault(ambId) + 1;
+                if (ambId <= 0) continue;
+
+                porAmbTotal[ambId] = porAmbTotal.GetValueOrDefault(ambId) + 1;
+
+                int proyId = LeerInt(item, "proyectoId");
+                if (proyId <= 0 && proyectoPorAmbiente.TryGetValue(ambId, out int mappedProyId))
+                    proyId = mappedProyId;
+
+                if (proyId > 0)
+                {
+                    var clave = (proyId, ambId);
+                    porProyectoYAmb[clave] = porProyectoYAmb.GetValueOrDefault(clave) + 1;
+                }
             }
 
-            _medicionesPorAmbiente = conteos;
+            _medicionesPorProyectoYAmbiente = porProyectoYAmb;
+            _medicionesPorAmbienteSinProyecto = porAmbTotal;
         }
         catch
         {
-            _medicionesPorAmbiente = new();
+            _medicionesPorProyectoYAmbiente = new();
+            _medicionesPorAmbienteSinProyecto = new();
         }
     }
 
@@ -280,7 +325,7 @@
         if (cantMediciones > 0)
         {
             Snackbar.Add(
-                $"No se puede eliminar \"{amb.Nombre}\" porque tiene {cantMediciones} medición(es) asignada(s).",
+                $"No se puede eliminar \"{amb.Nombre}\" porque tiene {cantMediciones} medición(es) en este proyecto.",
                 Severity.Warning);
             return;
         }
@@ -352,7 +397,7 @@
                 var payloadPut = new
                 {
                     AmbienteId = _editandoId,
-                    ProyectoId = _editandoProyectoId,
+                    ProyectoId = _editandoProyectoId > 0 ? (int?)_editandoProyectoId : null,
                     NombreAmbiente = limpio
                 };
 
@@ -375,15 +420,15 @@
                 return;
             }
 
-            if (_proyectoIdAlta > 0 && _ambientes.Any(a => a.ProyectoId == _proyectoIdAlta && Normalizar(a.Nombre) == clave))
+            if (_ambientes.Any(a => a.ProyectoId == _proyectoSeleccionadoId && Normalizar(a.Nombre) == clave))
             {
-                Snackbar.Add($"El ambiente \"{limpio}\" ya está en ese proyecto.", Severity.Warning);
+                Snackbar.Add($"El ambiente \"{limpio}\" ya está en este proyecto.", Severity.Warning);
                 return;
             }
 
             var payloadPost = new
             {
-                ProyectoId = _proyectoIdAlta > 0 ? (int?)_proyectoIdAlta : null,
+                ProyectoId = _proyectoSeleccionadoId > 0 ? (int?)_proyectoSeleccionadoId : null,
                 NombreAmbiente = limpio
             };
 

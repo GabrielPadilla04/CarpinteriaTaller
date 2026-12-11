@@ -1,7 +1,9 @@
 ﻿@page "/clientes"
+@using System.Globalization
 @using System.Net
 @using System.Net.Http.Headers
 @using System.Net.Http.Json
+@using System.Text
 @using System.Text.Json
 @using FrontendCarpinteria.DTOs.Cliente.Request
 @using FrontendCarpinteria.DTOs.Cliente.Response
@@ -121,19 +123,82 @@
                 <EditForm Model="@modelo" OnValidSubmit="GuardarCliente">
                     <DataAnnotationsValidator />
 
-                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Nombre y Apellido</MudText>
-                    <MudTextField T="string" @bind-Value="modelo.NombreApellido" Placeholder="Ingrese nombre y apellido" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
+                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Nombre y Apellido *</MudText>
+                    <MudTextField T="string"
+                                  Value="modelo.NombreApellido"
+                                  ValueChanged="OnCampoClienteChangedNombre"
+                                  Placeholder="Ingrese nombre y apellido"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Class="mb-3" />
 
                     <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Dirección de la Obra / Notas</MudText>
-                    <MudTextField T="string" @bind-Value="modelo.DireccionObra" Placeholder="Descripción" Variant="Variant.Outlined" Lines="2" Margin="Margin.Dense" Class="mb-3" />
+                    <MudTextField T="string"
+                                  Value="modelo.DireccionObra"
+                                  ValueChanged="OnCampoClienteChangedDireccion"
+                                  Placeholder="Calle y número (opcional)"
+                                  Variant="Variant.Outlined"
+                                  Lines="2"
+                                  Margin="Margin.Dense"
+                                  Class="mb-3" />
 
                     <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Teléfono de Contacto</MudText>
-                    <MudTextField T="string" @bind-Value="modelo.Telefono" Placeholder="+54 2954 123456" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4" />
+                    <MudTextField T="string"
+                                  Value="modelo.Telefono"
+                                  ValueChanged="OnCampoClienteChangedTelefono"
+                                  Placeholder="+54 2954 123456"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Class="mb-3" />
+
+                    @if (!string.IsNullOrWhiteSpace(_errorDuplicadoBloqueo))
+                    {
+                        <MudAlert Severity="Severity.Error"
+                                  Variant="Variant.Filled"
+                                  Dense="true"
+                                  Class="mb-3 rounded-lg">
+                            @_errorDuplicadoBloqueo
+                        </MudAlert>
+                    }
+
+                    @if (_coincidenciasSuaves.Any() && string.IsNullOrWhiteSpace(_errorDuplicadoBloqueo))
+                    {
+                        <MudAlert Severity="Severity.Warning"
+                                  Variant="Variant.Outlined"
+                                  Dense="true"
+                                  Class="mb-3 rounded-lg">
+                            <div style="font-size: 12px;">
+                                <strong>Posible duplicado detectado:</strong>
+                                <ul class="mb-2 mt-1 ps-3">
+                                    @foreach (var aviso in _coincidenciasSuaves)
+                                    {
+                                        <li>@aviso</li>
+                                    }
+                                </ul>
+                                <MudCheckBox T="bool"
+                                             @bind-Value="_confirmarDuplicadoSuave"
+                                             Dense="true"
+                                             Class="ma-0">
+                                    <span style="font-size: 12px;">Confirmar y guardar de todas formas</span>
+                                </MudCheckBox>
+                            </div>
+                        </MudAlert>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_mensajeErrorGeneral))
+                    {
+                        <MudAlert Severity="Severity.Error"
+                                  Variant="Variant.Filled"
+                                  Dense="true"
+                                  Class="mb-3 rounded-lg">
+                            @_mensajeErrorGeneral
+                        </MudAlert>
+                    }
 
                     <MudButton ButtonType="ButtonType.Submit"
                                Variant="Variant.Filled"
                                FullWidth="true"
-                               Disabled="@guardando"
+                               Disabled="@(guardando || !string.IsNullOrWhiteSpace(_errorDuplicadoBloqueo) || (_coincidenciasSuaves.Any() && !_confirmarDuplicadoSuave))"
                                Class="btn-guardar py-3">
                         @if (guardando)
                         {
@@ -270,6 +335,11 @@
     private string _filtroBusqueda = string.Empty;
     private CrearClienteRequest modelo = new();
 
+    private string? _errorDuplicadoBloqueo;
+    private List<string> _coincidenciasSuaves = new();
+    private bool _confirmarDuplicadoSuave = false;
+    private string? _mensajeErrorGeneral;
+
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -293,6 +363,106 @@
         }
 
         await CargarClientes();
+    }
+
+    private void OnCampoClienteChangedNombre(string valor)
+    {
+        modelo.NombreApellido = valor;
+        ResetearConfirmacionDuplicado();
+    }
+
+    private void OnCampoClienteChangedDireccion(string valor)
+    {
+        modelo.DireccionObra = valor;
+        ResetearConfirmacionDuplicado();
+    }
+
+    private void OnCampoClienteChangedTelefono(string valor)
+    {
+        modelo.Telefono = valor;
+        ResetearConfirmacionDuplicado();
+    }
+
+    private void ResetearConfirmacionDuplicado()
+    {
+        _confirmarDuplicadoSuave = false;
+        _errorDuplicadoBloqueo = null;
+        _coincidenciasSuaves.Clear();
+        _mensajeErrorGeneral = null;
+    }
+
+    private static string LimpiarTexto(string? texto) =>
+        string.Join(" ", (texto ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static string NormalizarTexto(string? texto)
+    {
+        var limpio = LimpiarTexto(texto).ToLowerInvariant();
+        if (string.IsNullOrEmpty(limpio)) return string.Empty;
+
+        var normalizado = limpio.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(normalizado.Length);
+        foreach (var ch in normalizado)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+                sb.Append(ch);
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    private static string NormalizarTelefono(string? telefono)
+    {
+        if (string.IsNullOrWhiteSpace(telefono)) return string.Empty;
+        var digitos = new string(telefono.Where(char.IsDigit).ToArray());
+        // Si empieza con 549 o 54 en números largos de Argentina, tomamos los últimos 10 dígitos para comparar mejor
+        if (digitos.StartsWith("549") && digitos.Length > 10)
+            digitos = digitos[3..];
+        else if (digitos.StartsWith("54") && digitos.Length > 10)
+            digitos = digitos[2..];
+        return digitos;
+    }
+
+    private bool EvaluarDuplicados(out string? bloqueo, out List<string> avisos)
+    {
+        bloqueo = null;
+        avisos = new List<string>();
+
+        var otrosClientes = esEdicion
+            ? clientes.Where(c => c.ClienteId != clienteIdActual)
+            : clientes;
+
+        var telNuevo = NormalizarTelefono(modelo.Telefono);
+        var nombreNuevo = NormalizarTexto(modelo.NombreApellido);
+        var dirNueva = NormalizarTexto(modelo.DireccionObra);
+
+        if (!string.IsNullOrEmpty(telNuevo) && telNuevo.Length >= 6)
+        {
+            var matchTel = otrosClientes.FirstOrDefault(c => NormalizarTelefono(c.Telefono) == telNuevo);
+            if (matchTel is not null)
+            {
+                bloqueo = $"Ya existe un cliente registrado con ese teléfono: {matchTel.NombreApellido} ({matchTel.Telefono}).";
+                return false;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(nombreNuevo))
+        {
+            var matchNombre = otrosClientes.FirstOrDefault(c => NormalizarTexto(c.NombreApellido) == nombreNuevo);
+            if (matchNombre is not null)
+            {
+                avisos.Add($"Ya existe un cliente con el nombre \"{matchNombre.NombreApellido}\".");
+            }
+        }
+
+        if (!string.IsNullOrEmpty(dirNueva))
+        {
+            var matchDir = otrosClientes.FirstOrDefault(c => NormalizarTexto(c.DireccionObra) == dirNueva);
+            if (matchDir is not null)
+            {
+                avisos.Add($"La dirección \"{matchDir.DireccionObra}\" ya figura asociada a {matchDir.NombreApellido}.");
+            }
+        }
+
+        return true;
     }
 
     private HttpRequestMessage CrearRequestConToken(HttpMethod method, string url)
@@ -397,6 +567,7 @@
         modelo = new();
         esEdicion = false;
         clienteIdActual = 0;
+        ResetearConfirmacionDuplicado();
         mostrarModal = true;
     }
 
@@ -410,6 +581,7 @@
         };
         esEdicion = true;
         clienteIdActual = cliente.ClienteId;
+        ResetearConfirmacionDuplicado();
         mostrarModal = true;
     }
 
@@ -421,7 +593,26 @@
 
     private async Task GuardarCliente()
     {
+        _mensajeErrorGeneral = null;
+
+        modelo.NombreApellido = LimpiarTexto(modelo.NombreApellido);
+        modelo.DireccionObra = LimpiarTexto(modelo.DireccionObra);
+        modelo.Telefono = LimpiarTexto(modelo.Telefono);
+
         if (string.IsNullOrWhiteSpace(modelo.NombreApellido))
+        {
+            _mensajeErrorGeneral = "Completá el nombre y apellido del cliente.";
+            return;
+        }
+
+        EvaluarDuplicados(out _errorDuplicadoBloqueo, out _coincidenciasSuaves);
+
+        if (!string.IsNullOrWhiteSpace(_errorDuplicadoBloqueo))
+        {
+            return;
+        }
+
+        if (_coincidenciasSuaves.Any() && !_confirmarDuplicadoSuave)
         {
             return;
         }
@@ -445,11 +636,15 @@
             else
             {
                 var error = await response.Content.ReadAsStringAsync();
+                _mensajeErrorGeneral = string.IsNullOrWhiteSpace(error)
+                    ? "No se pudo guardar el cliente."
+                    : error;
                 Console.WriteLine($"Error: {error}");
             }
         }
         catch (Exception ex)
         {
+            _mensajeErrorGeneral = "Error de conexión al guardar el cliente.";
             Console.WriteLine($"Error de conexión: {ex.Message}");
         }
         finally
