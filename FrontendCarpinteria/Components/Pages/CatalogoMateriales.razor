@@ -124,17 +124,18 @@
                     {
                         var mat = item.Material;
                         var tieneStock = item.Stock > 0;
+                        var urlResuelta = ResolverImagenUrl(mat.ImagenUrl);
                         var imgFallida = _imagenesConError.Contains(mat.MaterialId);
-                        var mostrarImg = !string.IsNullOrWhiteSpace(mat.ImagenUrl) && !imgFallida;
+                        var mostrarImg = !string.IsNullOrWhiteSpace(urlResuelta) && !imgFallida;
 
                         <MudPaper Elevation="0" Class="pa-3 material-card d-flex flex-column justify-space-between">
                             <div>
                                 <div class="material-img-box rounded-lg mb-2 d-flex align-center justify-center overflow-hidden position-relative"
                                      style="cursor: pointer;"
-                                     @onclick="@(() => AbrirImagenExpandida(mat.NombreColorDiseno, mostrarImg ? mat.ImagenUrl : null))">
+                                     @onclick="@(() => AbrirImagenExpandida(mat.NombreColorDiseno, mostrarImg ? urlResuelta : null))">
                                     @if (mostrarImg)
                                     {
-                                        <img src="@mat.ImagenUrl"
+                                        <img src="@urlResuelta"
                                              alt=""
                                              @onerror="@(() => MarcarImagenConError(mat.MaterialId))"
                                              style="width: 100%; height: 100%; object-fit: cover; display: block;" />
@@ -430,6 +431,20 @@
         }
 
         await CargarDatos();
+    }
+
+    private string ResolverImagenUrl(string? imagenUrl)
+    {
+        if (string.IsNullOrWhiteSpace(imagenUrl))
+            return string.Empty;
+
+        var limpia = imagenUrl.Trim();
+        if (Uri.TryCreate(limpia, UriKind.Absolute, out var absoluta))
+            return absoluta.ToString();
+
+        var baseUrl = Http.BaseAddress?.ToString()?.TrimEnd('/') ?? string.Empty;
+        var rutaRelativa = limpia.StartsWith('/') ? limpia : $"/{limpia}";
+        return string.IsNullOrWhiteSpace(baseUrl) ? rutaRelativa : $"{baseUrl}{rutaRelativa}";
     }
 
     private void MarcarImagenConError(int materialId)

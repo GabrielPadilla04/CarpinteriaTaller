@@ -78,6 +78,9 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
+// Leer por HTTP desde la app móvil
+app.UseStaticFiles();
+
 // 6. Pipeline HTTP
 app.MapOpenApi();
 

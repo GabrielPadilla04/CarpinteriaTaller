@@ -20,7 +20,7 @@
             <div>
                 <MudText Typo="Typo.h6" Class="fw-bold text-dark">Mediciones Cargadas</MudText>
                 <MudText Typo="Typo.caption" Class="text-muted-custom">
-                    @($"{MedicionesFiltradas.Count()} registradas")
+                    @($"{MedicionesFiltradas.Count()} registradas · {GruposPorProyecto.Count()} proyecto(s)")
                 </MudText>
             </div>
         </div>
@@ -72,22 +72,25 @@
         <div class="d-flex flex-column gap-4">
             @foreach (var grupo in GruposPorProyecto)
             {
+                var itemsGrupo = grupo.ToList();
                 <div>
-                    <div class="d-flex justify-space-between align-baseline mb-2 px-1">
+                    <div class="d-flex justify-space-between align-center mb-2 px-1 cursor-pointer"
+                         @onclick="@(() => AbrirModalProyectoAsync(grupo.Key.ProyectoId, grupo.Key.TextoProyectoCliente, itemsGrupo))">
                         <span class="fw-bold text-dark" style="font-size: 13px;">
                             @grupo.Key.TextoProyectoCliente
                         </span>
-                        <span class="text-muted-custom">
-                            @grupo.Count() @(grupo.Count() == 1 ? "módulo" : "módulos")
-                        </span>
+                        <div class="d-flex align-center gap-1 text-muted-custom">
+                            <span>@($"{itemsGrupo.Count} {(itemsGrupo.Count == 1 ? "módulo" : "módulos")}")</span>
+                            <MudIcon Icon="@Icons.Material.Filled.OpenInNew" Size="Size.Small" Style="font-size: 14px;" />
+                        </div>
                     </div>
 
                     <div class="d-flex flex-column gap-2">
-                        @foreach (var m in grupo)
+                        @foreach (var m in itemsGrupo)
                         {
                             <MudPaper Elevation="0"
                                       Class="pa-3 sub-card cursor-pointer"
-                                      @onclick="@(() => AbrirModal(m))">
+                                      @onclick="@(() => AbrirModalProyectoAsync(grupo.Key.ProyectoId, grupo.Key.TextoProyectoCliente, itemsGrupo))">
                                 <div class="d-flex justify-space-between align-center gap-2">
                                     <div class="min-w-0">
                                         <div class="fw-bold text-dark text-truncate" style="font-size: 13px;">
@@ -112,17 +115,17 @@
     }
 </div>
 
-<!-- Modal dinámico de solo visualización -->
-@if (_medicionSeleccionada is not null)
+<!-- Modal general por proyecto -->
+@if (_proyectoModal is not null)
 {
-    var det = _medicionSeleccionada;
+    var proyDet = _proyectoModal;
     <div class="modal-backdrop-custom" @onclick="CerrarModal">
         <div class="modal-card-custom" @onclick:stopPropagation="true">
             <div class="d-flex justify-space-between align-start gap-2 mb-3">
                 <div>
-                    <span class="badge bg-dark mb-1">@det.NombreAmbiente</span>
-                    <MudText Typo="Typo.h6" Class="fw-bold text-dark">@det.EtiquetaModulo</MudText>
-                    <div class="text-muted-custom">@det.TextoProyectoCliente</div>
+                    <span class="badge bg-dark mb-1">Proyecto</span>
+                    <MudText Typo="Typo.h6" Class="fw-bold text-dark">@proyDet.TextoProyectoCliente</MudText>
+                    <div class="text-muted-custom">@($"{proyDet.Mediciones.Count} módulo(s) relevado(s)")</div>
                 </div>
 
                 <MudIconButton Icon="@Icons.Material.Filled.Close"
@@ -131,32 +134,78 @@
                                OnClick="CerrarModal" />
             </div>
 
-            <div class="detalle-medidas-box mb-3">
-                <div class="text-muted-custom mb-1">Medidas registradas (mm)</div>
-                <div class="fw-bold text-dark" style="font-size: 15px;">@det.MedidasTexto</div>
-                <div class="d-flex justify-space-between flex-wrap gap-2 mt-2 text-muted-custom">
-                    <span>Ref. cm: <strong class="text-dark">@det.MedidasCmTexto</strong></span>
-                    @if (det.FrenteM2 > 0)
+            <!-- Materiales generales del proyecto -->
+            <div class="detalle-fila mb-3">
+                <div class="d-flex justify-space-between align-center mb-1">
+                    <span class="text-muted-custom fw-semibold">Materiales del proyecto</span>
+                    @if (!_cargandoMateriales && _materialesModal.Count > 0)
                     {
-                        <span>Frente aprox.: <strong class="text-dark">@det.FrenteM2.ToString("0.00", CultureInfo.InvariantCulture) m²</strong></span>
+                        <span class="badge bg-light text-dark border">@_materialesModal.Count</span>
                     }
                 </div>
+
+                @if (_cargandoMateriales)
+                {
+                    <div class="d-flex align-center gap-2 py-1 text-muted-custom">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Dark" Style="width:16px;height:16px;" />
+                        <span>Cargando materiales...</span>
+                    </div>
+                }
+                else if (_materialesModal.Count == 0)
+                {
+                    <span class="text-muted-custom d-block">Sin materiales cargados</span>
+                }
+                else
+                {
+                    <div class="d-flex flex-column gap-1 mt-1">
+                        @foreach (var mat in _materialesModal)
+                        {
+                            <div class="d-flex justify-space-between align-center bg-white border rounded-2 px-2 py-1">
+                                <div class="min-w-0 pe-2">
+                                    <div class="fw-semibold text-dark text-truncate" style="font-size: 12.5px;">@mat.Nombre</div>
+                                    @if (!string.IsNullOrWhiteSpace(mat.Detalle))
+                                    {
+                                        <div class="text-muted-custom text-truncate">@mat.Detalle</div>
+                                    }
+                                </div>
+                                <span class="badge bg-dark flex-shrink-0">@($"x{mat.Cantidad}")</span>
+                            </div>
+                        }
+                    </div>
+                }
             </div>
 
+            <!-- Mediciones / módulos del proyecto -->
             <div class="d-flex flex-column gap-2 mb-4">
-                <div class="detalle-fila">
-                    <span class="text-muted-custom d-block">Ubicación</span>
-                    <span class="text-dark" style="font-size: 13px;">
-                        @(string.IsNullOrWhiteSpace(det.Ubicacion) ? "Sin ubicación especificada" : det.Ubicacion)
-                    </span>
-                </div>
+                <div class="text-muted-custom fw-semibold px-1">Mediciones y ambientes</div>
 
-                <div class="detalle-fila">
-                    <span class="text-muted-custom d-block">Notas / Observaciones</span>
-                    <span class="text-dark" style="font-size: 13px;">
-                        @(string.IsNullOrWhiteSpace(det.Notas) ? "Sin notas adicionales" : det.Notas)
-                    </span>
-                </div>
+                @foreach (var det in proyDet.Mediciones)
+                {
+                    <div class="detalle-medidas-box">
+                        <div class="d-flex justify-space-between align-center gap-2 mb-1">
+                            <span class="fw-bold text-dark" style="font-size: 13px;">@det.EtiquetaModulo</span>
+                            <span class="badge bg-dark">@det.NombreAmbiente</span>
+                        </div>
+
+                        <div class="fw-bold text-dark" style="font-size: 14px;">@det.MedidasTexto</div>
+                        <div class="d-flex justify-space-between flex-wrap gap-2 mt-1 text-muted-custom">
+                            <span>Ref. cm: <strong class="text-dark">@det.MedidasCmTexto</strong></span>
+                            @if (det.FrenteM2 > 0)
+                            {
+                                <span>Frente aprox.: <strong class="text-dark">@det.FrenteM2.ToString("0.00", CultureInfo.InvariantCulture) m²</strong></span>
+                            }
+                        </div>
+
+                        <div class="mt-2 pt-2 border-top small">
+                            <div class="text-muted-custom">
+                                Ubicación: <strong class="text-dark">@(string.IsNullOrWhiteSpace(det.Ubicacion) ? "Sin ubicación especificada" : det.Ubicacion)</strong>
+                            </div>
+                            <div class="text-muted-custom mt-1">
+                                Notas: <strong class="text-dark">@(string.IsNullOrWhiteSpace(det.Notas) ? "Sin notas adicionales" : det.Notas)</strong>
+                            </div>
+                        </div>
+                    </div>
+                }
             </div>
 
             <MudButton Variant="Variant.Filled"
@@ -269,7 +318,17 @@
         string Nombre,
         string NombreCliente);
 
+    private sealed record MaterialDetalleItem(
+        string Nombre,
+        string Detalle,
+        int Cantidad);
+
     private sealed record GrupoProyectoKey(int ProyectoId, string TextoProyectoCliente);
+
+    private sealed record ProyectoModalDetalle(
+        int ProyectoId,
+        string TextoProyectoCliente,
+        List<MedicionMovilItem> Mediciones);
 
     private sealed record MedicionMovilItem(
         int Id,
@@ -282,7 +341,8 @@
         double AnchoMm,
         double ProfundidadMm,
         string Ubicacion,
-        string Notas)
+        string Notas,
+        List<MaterialDetalleItem> MaterialesInline)
     {
         public string MedidasTexto =>
             $"{AltoMm:0.#} x {AnchoMm:0.#} x {ProfundidadMm:0.#} mm";
@@ -297,9 +357,11 @@
     [Parameter] public int ProyectoId { get; set; }
 
     private bool _cargando = true;
+    private bool _cargandoMateriales = false;
     private string _filtroTexto = string.Empty;
     private int _filtroProyectoId = 0;
-    private MedicionMovilItem? _medicionSeleccionada;
+    private ProyectoModalDetalle? _proyectoModal;
+    private List<MaterialDetalleItem> _materialesModal = new();
     private List<MedicionMovilItem> _mediciones = new();
     private List<AmbienteInfo> _ambientes = new();
     private List<ProyectoInfo> _proyectos = new();
@@ -339,9 +401,103 @@
         await CargarMediciones();
     }
 
-    private void AbrirModal(MedicionMovilItem medicion) => _medicionSeleccionada = medicion;
+    private async Task AbrirModalProyectoAsync(int proyectoId, string textoProyectoCliente, List<MedicionMovilItem> medicionesProyecto)
+    {
+        _proyectoModal = new ProyectoModalDetalle(proyectoId, textoProyectoCliente, medicionesProyecto);
+        _materialesModal = medicionesProyecto
+            .SelectMany(m => m.MaterialesInline)
+            .GroupBy(x => $"{x.Nombre}|{x.Detalle}")
+            .Select(g => new MaterialDetalleItem(g.First().Nombre, g.First().Detalle, g.Sum(x => x.Cantidad)))
+            .ToList();
+        _cargandoMateriales = proyectoId > 0;
 
-    private void CerrarModal() => _medicionSeleccionada = null;
+        if (proyectoId <= 0)
+            return;
+
+        try
+        {
+            var token = await AuthService.ObtenerTokenAsync();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                Navigation.NavigateTo("/", forceLoad: true);
+                return;
+            }
+
+            var resp = await Http.SendAsync(CrearRequest($"api/proyectos-materiales/proyecto/{proyectoId}", token));
+            if (await ManejarNoAutorizadoAsync(resp.StatusCode)) return;
+
+            if (resp.IsSuccessStatusCode)
+            {
+                var raw = await resp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(raw);
+                var cargados = ParsearMateriales(doc.RootElement);
+                if (cargados.Count > 0 || _materialesModal.Count == 0)
+                {
+                    _materialesModal = cargados;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error al cargar materiales del proyecto {proyectoId}: {ex.Message}");
+        }
+        finally
+        {
+            _cargandoMateriales = false;
+            StateHasChanged();
+        }
+    }
+
+    private void CerrarModal()
+    {
+        _proyectoModal = null;
+        _materialesModal = new();
+        _cargandoMateriales = false;
+    }
+
+    private static List<MaterialDetalleItem> ParsearMateriales(JsonElement root)
+    {
+        var lista = new List<MaterialDetalleItem>();
+        foreach (var item in ExtraerArray(root))
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
+            int matId = LeerInt(item, "materialId", "id");
+            string nombre = LeerString(item, "nombreMaterial", "nombreColorDiseno", "nombre", "descripcion");
+            if (string.IsNullOrWhiteSpace(nombre) && matId > 0)
+                nombre = $"Material #{matId}";
+            if (string.IsNullOrWhiteSpace(nombre))
+                continue;
+
+            string marca = LeerString(item, "marcaProveedor", "marca");
+            string acabado = LeerString(item, "acabado");
+            int cant = Math.Max(1, LeerInt(item, "cantidad"));
+
+            var partes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(marca)) partes.Add(marca.Trim());
+            if (!string.IsNullOrWhiteSpace(acabado) && !string.Equals(acabado.Trim(), "Sin especificar", StringComparison.OrdinalIgnoreCase))
+                partes.Add(acabado.Trim());
+
+            lista.Add(new MaterialDetalleItem(nombre.Trim(), string.Join(" · ", partes), cant));
+        }
+
+        return lista;
+    }
+
+    private static List<MaterialDetalleItem> ExtraerMaterialesInline(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return new();
+
+        foreach (var prop in new[] { "materiales", "materialesVinculados", "proyectoMateriales", "itemsMateriales" })
+        {
+            if (item.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                return ParsearMateriales(arr);
+            }
+        }
+
+        return new();
+    }
 
     private void OnFiltroProyectoChanged(ChangeEventArgs e)
     {
@@ -498,9 +654,10 @@
                 double prof = LeerDouble(item, "profundidadMm");
                 string ubicacion = LeerString(item, "ubicacionModulo");
                 string notas = LeerString(item, "notesModulo");
+                var materialesInline = ExtraerMaterialesInline(item);
 
                 lista.Add(new MedicionMovilItem(
-                    id, pId, aId, textoProyectoCliente, ambiente, modulo, alto, ancho, prof, ubicacion, notas));
+                    id, pId, aId, textoProyectoCliente, ambiente, modulo, alto, ancho, prof, ubicacion, notas, materialesInline));
             }
 
             _mediciones = lista;
