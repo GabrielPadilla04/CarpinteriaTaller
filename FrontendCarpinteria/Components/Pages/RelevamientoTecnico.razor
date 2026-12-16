@@ -205,7 +205,7 @@
                 <!-- Medidas en Milímetros (Alto, Ancho, Profundidad) -->
                 <div class="d-flex gap-2">
                     <div class="flex-1">
-                        <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Alto (mm)</MudText>
+                        <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Alto (mm)*</MudText>
                         <MudTextField T="int"
                                       Value="modelo.AltoMm"
                                       ValueChanged="@((int v) => { modelo.AltoMm = v; LimpiarMensajes(); })"
@@ -216,7 +216,7 @@
                                       InputType="InputType.Number" />
                     </div>
                     <div class="flex-1">
-                        <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ancho (mm)</MudText>
+                        <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ancho (mm)*</MudText>
                         <MudTextField T="int"
                                       Value="modelo.AnchoMm"
                                       ValueChanged="@((int v) => { modelo.AnchoMm = v; LimpiarMensajes(); })"
@@ -227,7 +227,7 @@
                                       InputType="InputType.Number" />
                     </div>
                     <div class="flex-1">
-                        <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Profundidad (mm)</MudText>
+                        <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Profundidad (mm)*</MudText>
                         <MudTextField T="int"
                                       Value="modelo.ProfundidadMm"
                                       ValueChanged="@((int v) => { modelo.ProfundidadMm = v; LimpiarMensajes(); })"
@@ -245,7 +245,7 @@
                 </div>
 
                 <!-- Ubicación del Módulo -->
-                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ubicación</MudText>
+                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Ubicación (Opcional)</MudText>
                 <MudTextField T="string"
                               @bind-Value="modelo.UbicacionModulo"
                               Placeholder="Ej. Pared Norte, Esquina"
@@ -254,7 +254,7 @@
                               Class="mb-3" />
 
                 <!-- Notas / Observaciones -->
-                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Notas / Observaciones</MudText>
+                <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Notas (Opcional)</MudText>
                 <MudTextField T="string"
                               @bind-Value="modelo.NotesModulo"
                               Placeholder="Detalles técnicos adicionales..."
