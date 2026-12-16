@@ -128,7 +128,7 @@
                     <MudSelectItem Value="0" Disabled="true">
                         @(_proyectoSeleccionadoId <= 0
                             ? "Primero elegí un proyecto..."
-                            : (AmbientesDelProyecto.Any() ? "Seleccione ambiente..." : "Sin ambientes en este proyecto (usá '+ Enlazar / Crear')"))
+                            : (AmbientesDelProyecto.Any() ? "Seleccione ambiente..." : "Enlaza/Crea el Ambiente al proyecto)"))
                     </MudSelectItem>
                     @foreach (var amb in AmbientesDelProyecto)
                     {
@@ -267,7 +267,7 @@
                 <MudDivider Class="my-4" />
                 <MudText Typo="Typo.subtitle1" Class="fw-bold text-dark mb-1">Materiales del Proyecto</MudText>
                 <MudText Typo="Typo.caption" Class="text-muted-custom d-block mb-2">
-                    Opcionales al guardar (mínimo 1 unidad si se agregan). Si no se cargan, el administrador puede vincularlos luego.
+                    Agregar mínimo 1 unidad.
                 </MudText>
 
                 <div class="d-flex gap-2 mb-2 align-center">
