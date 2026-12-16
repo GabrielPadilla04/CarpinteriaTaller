@@ -646,18 +646,25 @@
 
                     foreach (var item in ExtraerArray(docVis.RootElement))
                     {
-                        DateTime fecha = LeerDateTime(item, "fecha", "fechaVisita", "fechaProgramada");
-                        if (fecha == default || ConvertirALocal(fecha).Date != hoy)
+                        DateTime fecha = LeerDateTime(item, "fecha", "fechaVisita", "fechaProgramada", "fechaEntrega", "fechaHora");
+                        if (fecha == default)
+                            continue;
+
+                        bool esHoy = fecha.Date == hoy || ConvertirALocal(fecha).Date == hoy;
+                        if (!esHoy)
                             continue;
 
                         int id = LeerInt(item, "visitaId", "visitaEntregaId", "id");
-                        string tipo = LeerString(item, "tipoEvento", "tipoVisita", "tipo");
+                        string tipo = LeerString(item, "tipoEvento", "tipoVisita", "tipo", "tipoEntrega");
                         string cliente = LeerString(item, "nombreCliente", "cliente");
-                        string titulo = string.IsNullOrWhiteSpace(cliente)
-                            ? (string.IsNullOrWhiteSpace(tipo) ? "Visita / Entrega" : tipo)
-                            : $"{(string.IsNullOrWhiteSpace(tipo) ? "Visita / Entrega" : tipo)} - {cliente}";
+                        string proyecto = LeerString(item, "nombreProyecto", "proyecto");
+                        string etiquetaBase = !string.IsNullOrWhiteSpace(cliente) ? cliente : proyecto;
 
-                        string hIni = LeerString(item, "horaInicio", "hora");
+                        string titulo = string.IsNullOrWhiteSpace(etiquetaBase)
+                            ? (string.IsNullOrWhiteSpace(tipo) ? "Visita / Entrega" : tipo)
+                            : $"{(string.IsNullOrWhiteSpace(tipo) ? "Visita / Entrega" : tipo)} - {etiquetaBase}";
+
+                        string hIni = LeerString(item, "horaInicio", "hora", "horario");
                         string horario = hIni.Length >= 5 ? $"Hora: {hIni[..5]}" : "Hoy";
 
                         visitasHoy.Add(new VisitaDto

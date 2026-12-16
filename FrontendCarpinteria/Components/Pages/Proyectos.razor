@@ -202,7 +202,7 @@
                                      AdornmentIcon="@Icons.Material.Filled.Search"
                                      Class="mb-3" />
 
-                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Responsable (Usuario)</MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Responsable (Usuario)*</MudText>
                     <MudAutocomplete T="UsuarioDtoOutput"
                                      Value="usuarioSeleccionado"
                                      ValueChanged="OnUsuarioSeleccionadoChangedEdicion"
@@ -274,10 +274,10 @@
                 <EditForm Model="@modeloNuevo" OnValidSubmit="GuardarNuevoProyecto">
                     <DataAnnotationsValidator />
 
-                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Nombre del Proyecto / Amoblamiento</MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Nombre del Proyecto / Amoblamiento*</MudText>
                     <MudTextField T="string" @bind-Value="modeloNuevo.NombreProyecto" Placeholder="Ej. Bajo Mesada y Alacena" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-3" />
 
-                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Cliente Asignado</MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Cliente Asignado*</MudText>
                     <MudAutocomplete T="ClienteResponse"
                                      Value="clienteSeleccionado"
                                      ValueChanged="OnClienteSeleccionadoChangedNuevo"
@@ -294,7 +294,7 @@
                                      AdornmentIcon="@Icons.Material.Filled.Search"
                                      Class="mb-3" />
 
-                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Responsable (Usuario)</MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Responsable (Usuario)*</MudText>
                     <MudAutocomplete T="UsuarioDtoOutput"
                                      Value="usuarioSeleccionado"
                                      ValueChanged="OnUsuarioSeleccionadoChangedNuevo"
@@ -311,7 +311,7 @@
                                      AdornmentIcon="@Icons.Material.Filled.PersonSearch"
                                      Class="mb-3" />
 
-                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Observaciones / Notas</MudText>
+                    <MudText Typo="Typo.caption" Class="text-muted-custom mb-1 d-block">Notas (Opcional)</MudText>
                     <MudTextField T="string" @bind-Value="modeloNuevo.Observaciones" Placeholder="Detalles de materiales o medidas" Variant="Variant.Outlined" Lines="2" Margin="Margin.Dense" Class="mb-4" />
 
                     <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" FullWidth="true" Disabled="@guardando" Class="btn-guardar py-3">
