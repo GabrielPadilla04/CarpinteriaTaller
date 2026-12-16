@@ -6,6 +6,7 @@
 @using System.Net
 @using System.Net.Http.Headers
 @using System.Text.Json
+@using System.Text.RegularExpressions
 @inject HttpClient Http
 @inject AuthService AuthService
 @inject MenuDrawerService MenuDrawer
@@ -86,18 +87,19 @@
                     <div class="d-flex flex-column gap-2 notif-scroll">
                         @foreach (var noti in NotificacionesVisibles)
                         {
+                            var detalleNoti = NormalizarDetalleNotificacion(noti);
                             <div class="notif-card-item d-flex justify-space-between align-start gap-2">
                                 <div class="flex-grow-1" style="cursor: pointer;" @onclick="@(() => MarcarLeida(noti))">
                                     <div class="d-flex justify-space-between align-center gap-2">
                                         <span class="fw-bold text-dark" style="font-size: 12px;">
-                                            @noti.Titulo
+                                            @detalleNoti.Titulo
                                         </span>
                                         <span style="font-size: 10px; color: #6b7280; white-space: nowrap;">
-                                            @(noti.FechaHora == default ? "" : noti.FechaHora.ToString("dd/MM HH:mm"))
+                                            @FormatearFechaNotificacion(noti.FechaHora)
                                         </span>
                                     </div>
                                     <div class="text-muted-custom mt-1" style="line-height: 1.35; overflow-wrap: anywhere;">
-                                        @noti.Mensaje
+                                        @detalleNoti.Mensaje
                                     </div>
                                 </div>
 
@@ -420,6 +422,8 @@
 @code {
     private const string KeyNotisLeidas = "dashboard_notis_leidas";
 
+    private sealed record NotificacionDetalle(string Titulo, string Mensaje);
+
     private bool isLoading = true;
     private bool mostrarNotificaciones = false;
     private int proyectosFinalizadosCount = 0;
@@ -436,7 +440,7 @@
     private List<NotificacionDto> NotificacionesVisibles =>
         (notificaciones ?? new())
             .Where(n => !n.Leido && !_notisLeidasLocal.Contains(n.NotificacionId))
-            .OrderByDescending(n => n.FechaHora)
+            .OrderByDescending(n => ConvertirALocal(n.FechaHora))
             .ToList();
 
     protected override async Task OnInitializedAsync()
@@ -450,6 +454,99 @@
 
         CargarLeidasLocal();
         await CargarDatosDashboard(token);
+    }
+
+    private static DateTime ConvertirALocal(DateTime fechaHora)
+    {
+        if (fechaHora == default)
+            return default;
+
+        return fechaHora.Kind switch
+        {
+            DateTimeKind.Utc => fechaHora.ToLocalTime(),
+            DateTimeKind.Local => fechaHora,
+            // Si el backend envía hora UTC sin 'Z' (Unspecified), lo tratamos como UTC y pasamos a local
+            DateTimeKind.Unspecified => DateTime.SpecifyKind(fechaHora, DateTimeKind.Utc).ToLocalTime(),
+            _ => fechaHora
+        };
+    }
+
+    private static string FormatearFechaNotificacion(DateTime fechaHora)
+    {
+        var local = ConvertirALocal(fechaHora);
+        return local == default ? string.Empty : local.ToString("dd/MM HH:mm");
+    }
+
+    private NotificacionDetalle NormalizarDetalleNotificacion(NotificacionDto noti)
+    {
+        var tituloLimpio = LimpiarTextoNotificacion(noti.Titulo);
+        var mensajeLimpio = LimpiarTextoNotificacion(noti.Mensaje);
+
+        if (string.IsNullOrWhiteSpace(tituloLimpio))
+            tituloLimpio = "Actividad del Taller";
+
+        if (string.IsNullOrWhiteSpace(mensajeLimpio))
+            mensajeLimpio = "Se registró una actualización en el taller.";
+
+        // Si el mensaje ya trae estados ("de '...' a '...'")
+        var matchEstadoCompleto = Regex.Match(
+            mensajeLimpio,
+            @"actualizaste\s+(?:el\s+estado\s+del\s+)?proyecto\s+'([^']+)'\s+de\s+'([^']+)'\s+a\s+'([^']+)'",
+            RegexOptions.IgnoreCase);
+
+        if (matchEstadoCompleto.Success)
+        {
+            var nombre = matchEstadoCompleto.Groups[1].Value.Trim();
+            var estAnt = matchEstadoCompleto.Groups[2].Value.Trim();
+            var estNue = matchEstadoCompleto.Groups[3].Value.Trim();
+            return new NotificacionDetalle(
+                "Estado de Proyecto Actualizado",
+                $"Actualizaste el estado del proyecto '{nombre}' de '{estAnt}' a '{estNue}'."
+            );
+        }
+
+        // Si el backend mandó solo "Actualizaste el proyecto 'Vanitory'.", cruzamos con el estado actual en proyectosActivos
+        var matchProyectoSimple = Regex.Match(
+            mensajeLimpio,
+            @"^actualizaste\s+el\s+proyecto\s+'([^']+)'\.?$",
+            RegexOptions.IgnoreCase);
+
+        if (matchProyectoSimple.Success)
+        {
+            var nombreProyecto = matchProyectoSimple.Groups[1].Value.Trim();
+            var proyectoEnLista = proyectosActivos?.FirstOrDefault(p =>
+                string.Equals(p.Nombre?.Trim(), nombreProyecto, StringComparison.OrdinalIgnoreCase));
+
+            if (proyectoEnLista is not null && !string.IsNullOrWhiteSpace(proyectoEnLista.Estado))
+            {
+                return new NotificacionDetalle(
+                    "Estado de Proyecto Actualizado",
+                    $"Actualizaste el proyecto '{nombreProyecto}' (estado actual en taller: '{proyectoEnLista.Estado}')."
+                );
+            }
+
+            return new NotificacionDetalle(
+                "Proyecto Actualizado",
+                $"Actualizaste el proyecto '{nombreProyecto}' (revisá el detalle del proyecto para ver los cambios)."
+            );
+        }
+
+        return new NotificacionDetalle(tituloLimpio, mensajeLimpio);
+    }
+
+    private static string LimpiarTextoNotificacion(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
+            return string.Empty;
+
+        var limpio = texto.Trim();
+
+        // Quita referencias numéricas de ID como "(ID: 12)", "[id 12]", "#12" o "id 12" sin tocar nombres ni medidas
+        limpio = Regex.Replace(limpio, @"\s*[\(\[]?\b(?:id|n[°º]?)\s*:?\s*#?\s*\d+\b[\)\]]?", "", RegexOptions.IgnoreCase);
+        limpio = Regex.Replace(limpio, @"\s+#\d+\b", "");
+        limpio = Regex.Replace(limpio, @"\s{2,}", " ").Trim();
+
+        return limpio;
     }
 
     private void ToggleNotificaciones() => mostrarNotificaciones = !mostrarNotificaciones;
@@ -550,7 +647,7 @@
                     foreach (var item in ExtraerArray(docVis.RootElement))
                     {
                         DateTime fecha = LeerDateTime(item, "fecha", "fechaVisita", "fechaProgramada");
-                        if (fecha == default || fecha.Date != hoy)
+                        if (fecha == default || ConvertirALocal(fecha).Date != hoy)
                             continue;
 
                         int id = LeerInt(item, "visitaId", "visitaEntregaId", "id");
@@ -624,7 +721,7 @@
                                 Nombre = p.NombreProyecto ?? "Proyecto sin nombre",
                                 Estado = estadoActual,
                                 PorcentajeProgreso = ObtenerPorcentaje(estadoActual),
-                                FechaEntrega = p.FechaCreacion == default ? "-" : p.FechaCreacion.ToString("dd MMM")
+                                FechaEntrega = p.FechaCreacion == default ? "-" : ConvertirALocal(p.FechaCreacion).ToString("dd MMM")
                             };
                         })
                         .ToList();
@@ -658,7 +755,7 @@
                         lista.Add(dto);
                     }
 
-                    notificaciones = lista.OrderByDescending(n => n.FechaHora).ToList();
+                    notificaciones = lista.OrderByDescending(n => ConvertirALocal(n.FechaHora)).ToList();
                 }
             }
             catch
@@ -722,7 +819,7 @@
         foreach (var p in el.EnumerateObject())
             if (keys.Any(k => string.Equals(k, p.Name, StringComparison.OrdinalIgnoreCase)) &&
                 p.Value.ValueKind == JsonValueKind.String &&
-                DateTime.TryParse(p.Value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dt))
+                DateTime.TryParse(p.Value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt))
                 return dt;
         return default;
     }

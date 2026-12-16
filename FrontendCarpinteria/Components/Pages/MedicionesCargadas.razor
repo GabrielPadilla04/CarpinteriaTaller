@@ -40,8 +40,7 @@
                @bind:event="oninput" />
 
         <select class="form-select form-select-sm bg-white"
-                value="@_filtroProyectoId"
-                @onchange="OnFiltroProyectoChanged">
+                @bind="_filtroProyectoId">
             <option value="0">Todos los proyectos</option>
             @foreach (var grupo in _mediciones.GroupBy(m => new { m.ProyectoId, m.TextoProyectoCliente }))
             {
@@ -395,9 +394,9 @@
         MedicionesFiltradas
             .GroupBy(m => new GrupoProyectoKey(m.ProyectoId, m.TextoProyectoCliente));
 
-    protected override async Task OnParametersSetAsync()
+    protected override async Task OnInitializedAsync()
     {
-        _filtroProyectoId = ProyectoId > 0 ? ProyectoId : 0;
+        _filtroProyectoId = 0;
         await CargarMediciones();
     }
 
@@ -497,14 +496,6 @@
         }
 
         return new();
-    }
-
-    private void OnFiltroProyectoChanged(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), out int id))
-        {
-            _filtroProyectoId = id;
-        }
     }
 
     private static HttpRequestMessage CrearRequest(string url, string? token)
